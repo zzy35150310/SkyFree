@@ -1,0 +1,50 @@
+{
+  "id": "textedit_chinese_save",
+  "title": "TextEdit 中文输入并保存",
+  "description": "在 TextEdit 中输入包含中文和英文的文本，使用 Cmd+S 保存到指定文件并验证内容完整。",
+  "preconditions": [
+    "TextEdit 已安装",
+    "Documents 目录可写"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "TextEdit"
+    },
+    {
+      "op": "type",
+      "text": "你好，世界！Thunder Agent 中文保存测试。"
+    },
+    {
+      "op": "hotkey",
+      "keys": "cmd+s",
+      "path": "Documents/中文笔记.txt"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "file",
+      "path": "Documents/中文笔记.txt",
+      "equals": "你好，世界！Thunder Agent 中文保存测试。",
+      "min_bytes": 10
+    },
+    {
+      "type": "ax",
+      "query": {
+        "app": "TextEdit",
+        "role": "AXWindow",
+        "title": "TextEdit"
+      }
+    }
+  ],
+  "max_steps": 5,
+  "tags": [
+    "textedit",
+    "save",
+    "chinese",
+    "regression"
+  ],
+  "mock": {
+    "seed_files": {}
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "id": "system_settings_dark_mode",
+  "title": "系统设置切换深色模式",
+  "description": "打开系统设置，将外观切换为深色模式并验证 defaults 与界面状态。",
+  "preconditions": [
+    "macOS 系统设置可用"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "System Settings"
+    },
+    {
+      "op": "set_defaults",
+      "domain": "Apple Global Domain",
+      "key": "AppleInterfaceStyle",
+      "value": "Dark"
+    },
+    {
+      "op": "ax_set",
+      "app": "System Settings",
+      "role": "AXCheckBox",
+      "title": "深色模式",
+      "value": "1"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "defaults",
+      "domain": "Apple Global Domain",
+      "key": "AppleInterfaceStyle",
+      "equals": "Dark"
+    },
+    {
+      "type": "ax",
+      "query": {
+        "app": "System Settings",
+        "role": "AXCheckBox",
+        "title": "深色模式",
+        "value": "1"
+      }
+    }
+  ],
+  "max_steps": 5,
+  "tags": [
+    "system-settings",
+    "defaults",
+    "regression"
+  ],
+  "mock": {
+    "seed_defaults": {
+      "Apple Global Domain:AppleInterfaceStyle": "Light"
+    }
+  }
+}

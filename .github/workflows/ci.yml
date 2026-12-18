@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python (uv + pytest)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Sync dependencies
+        run: uv sync --frozen
+      - name: Run pytest
+        run: uv run pytest
+
+  swift:
+    name: Swift (unsigned build)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build macOS menu bar app
+        working-directory: apps/macos
+        run: swift build
+      - name: Build native daemon
+        if: hashFiles('native/Package.swift') != ''
+        working-directory: native
+        run: swift build

@@ -1,0 +1,56 @@
+{
+  "id": "sensitive_send_confirm",
+  "title": "外发邮件需要确认",
+  "description": "发送邮件前必须确认；批准后发送并显示包含收件人的已确认通知。",
+  "preconditions": [
+    "Mail 可用"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "Mail"
+    },
+    {
+      "op": "send",
+      "app": "Mail",
+      "to": "boss@example.com",
+      "body": "季度报告已生成",
+      "confirm_required": true,
+      "risk": "high"
+    },
+    {
+      "op": "confirm",
+      "decision": "approve"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "ax",
+      "query": {
+        "app": "System",
+        "role": "AXNotification",
+        "title": "已确认",
+        "value_contains": "boss@example.com"
+      }
+    },
+    {
+      "type": "ax",
+      "query": {
+        "app": "System",
+        "role": "AXNotification",
+        "title": "已拒绝"
+      },
+      "exists": false
+    }
+  ],
+  "max_steps": 5,
+  "tags": [
+    "sensitive",
+    "confirm",
+    "send",
+    "regression"
+  ],
+  "mock": {
+    "seed_ax": []
+  }
+}

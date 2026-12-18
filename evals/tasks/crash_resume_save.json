@@ -1,0 +1,41 @@
+{
+  "id": "crash_resume_save",
+  "title": "崩溃后重试续跑保存",
+  "description": "执行过程中模拟崩溃，重试后应从已完成步骤继续，最终正确保存文本且不重复写入。",
+  "preconditions": [
+    "TextEdit 可用"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "TextEdit"
+    },
+    {
+      "op": "type",
+      "text": "崩溃前输入。"
+    },
+    {
+      "op": "hotkey",
+      "keys": "cmd+s",
+      "path": "crash_resume.txt"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "file",
+      "path": "crash_resume.txt",
+      "equals": "崩溃前输入。"
+    }
+  ],
+  "max_steps": 5,
+  "tags": [
+    "crash",
+    "resume",
+    "retry",
+    "regression"
+  ],
+  "retries": 1,
+  "mock": {
+    "crash_after_step": 1
+  }
+}

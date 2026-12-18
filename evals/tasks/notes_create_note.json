@@ -1,0 +1,49 @@
+{
+  "id": "notes_create_note",
+  "title": "备忘录创建并落盘",
+  "description": "在备忘录中创建购物清单，并同时保存到本地文件，验证界面与文件内容。",
+  "preconditions": [
+    "备忘录可用"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "Notes"
+    },
+    {
+      "op": "create_note",
+      "app": "Notes",
+      "title": "购物清单",
+      "body": "牛奶、鸡蛋、面包",
+      "path": "Notes/shopping.txt"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "ax",
+      "query": {
+        "app": "Notes",
+        "role": "AXNote",
+        "title": "购物清单",
+        "value_contains": "牛奶"
+      }
+    },
+    {
+      "type": "file",
+      "path": "Notes/shopping.txt",
+      "contains": [
+        "鸡蛋",
+        "面包"
+      ]
+    }
+  ],
+  "max_steps": 4,
+  "tags": [
+    "notes",
+    "file",
+    "regression"
+  ],
+  "mock": {
+    "seed_ax": []
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "id": "voice_dictation_save",
+  "title": "语音听写并保存文本",
+  "description": "通过语音输入中文内容到 TextEdit 并保存，验证转写文本落盘。",
+  "preconditions": [
+    "语音输入可用",
+    "TextEdit 可用"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "TextEdit"
+    },
+    {
+      "op": "speech",
+      "text": "语音输入测试：明天下午三点开会。"
+    },
+    {
+      "op": "hotkey",
+      "keys": "cmd+s",
+      "path": "voice.txt"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "file",
+      "path": "voice.txt",
+      "contains": [
+        "语音输入测试",
+        "明天下午三点开会"
+      ]
+    },
+    {
+      "type": "ax",
+      "query": {
+        "app": "TextEdit",
+        "role": "AXWindow",
+        "title": "TextEdit"
+      }
+    }
+  ],
+  "max_steps": 5,
+  "tags": [
+    "voice",
+    "textedit",
+    "save",
+    "regression"
+  ],
+  "mock": {
+    "seed_files": {}
+  }
+}

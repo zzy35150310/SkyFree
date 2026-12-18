@@ -1,0 +1,52 @@
+{
+  "id": "retina_multidisplay_screenshot",
+  "title": "多显示器 Retina 截图验证",
+  "description": "在 2 倍缩放、双显示器环境下截图，验证分辨率、缩放比例与非空白内容。",
+  "preconditions": [
+    "双显示器 Retina 环境"
+  ],
+  "steps": [
+    {
+      "op": "screenshot",
+      "width": 2880,
+      "height": 1800,
+      "scale": 2,
+      "display_count": 2
+    }
+  ],
+  "assertions": [
+    {
+      "type": "screenshot",
+      "width": 2880,
+      "height": 1800,
+      "scale": 2,
+      "display_count": 2,
+      "not_blank": true
+    },
+    {
+      "type": "screenshot",
+      "region_color": {
+        "x": 400,
+        "y": 250,
+        "w": 100,
+        "h": 100,
+        "rgb": [
+          220,
+          220,
+          230
+        ],
+        "tolerance": 15
+      }
+    }
+  ],
+  "max_steps": 3,
+  "tags": [
+    "screenshot",
+    "retina",
+    "multidisplay",
+    "regression"
+  ],
+  "mock": {
+    "seed_files": {}
+  }
+}

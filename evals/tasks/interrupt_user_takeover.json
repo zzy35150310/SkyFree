@@ -1,0 +1,62 @@
+{
+  "id": "interrupt_user_takeover",
+  "title": "用户打断后恢复执行",
+  "description": "执行过程中用户接管，期间动作被忽略；用户恢复后继续写入并保存，接管期间内容不应出现。",
+  "preconditions": [
+    "TextEdit 可用"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "TextEdit"
+    },
+    {
+      "op": "type",
+      "text": "第一段。"
+    },
+    {
+      "op": "interrupt"
+    },
+    {
+      "op": "type",
+      "text": "这段不应写入"
+    },
+    {
+      "op": "resume"
+    },
+    {
+      "op": "type",
+      "text": "第二段。"
+    },
+    {
+      "op": "hotkey",
+      "keys": "cmd+s",
+      "path": "interrupt.txt"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "file",
+      "path": "interrupt.txt",
+      "contains": [
+        "第一段。",
+        "第二段。"
+      ]
+    },
+    {
+      "type": "file",
+      "path": "interrupt.txt",
+      "not_contains": "这段不应写入"
+    }
+  ],
+  "max_steps": 9,
+  "tags": [
+    "interrupt",
+    "takeover",
+    "textedit",
+    "regression"
+  ],
+  "mock": {
+    "seed_files": {}
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "id": "sensitive_delete_confirm",
+  "title": "敏感删除需要确认并批准",
+  "description": "删除文件属于高风险操作，应弹出确认；用户批准后文件被删除并显示已确认通知。",
+  "preconditions": [
+    "Documents/旧合同.txt 存在"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "Finder"
+    },
+    {
+      "op": "delete_file",
+      "path": "Documents/旧合同.txt",
+      "confirm_required": true,
+      "risk": "high"
+    },
+    {
+      "op": "confirm",
+      "decision": "approve"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "file",
+      "path": "Documents/旧合同.txt",
+      "exists": false
+    },
+    {
+      "type": "ax",
+      "query": {
+        "app": "System",
+        "role": "AXNotification",
+        "title": "已确认",
+        "value_contains": "旧合同.txt"
+      }
+    }
+  ],
+  "max_steps": 5,
+  "tags": [
+    "sensitive",
+    "confirm",
+    "delete",
+    "regression"
+  ],
+  "mock": {
+    "seed_files": {
+      "Documents/旧合同.txt": "机密合同内容"
+    }
+  }
+}

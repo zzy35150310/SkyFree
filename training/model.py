@@ -28,32 +28,32 @@ class FIMModel(nn.Module):
     def __init__(self, ax_dim: int = AX_DIM, dropout: float = 0.1):
         super().__init__()
         self.frame_encoder = nn.Sequential(
-            nn.Conv2d(3, 16, 3, stride=2, padding=1), nn.BatchNorm2d(16), nn.ReLU(inplace=True),
-            nn.Conv2d(16, 32, 3, stride=2, padding=1), nn.BatchNorm2d(32), nn.ReLU(inplace=True),
-            nn.Conv2d(32, 48, 3, stride=2, padding=1), nn.BatchNorm2d(48), nn.ReLU(inplace=True),
+            nn.Conv2d(3, 24, 3, stride=2, padding=1), nn.BatchNorm2d(24), nn.ReLU(inplace=True),
+            nn.Conv2d(24, 48, 3, stride=2, padding=1), nn.BatchNorm2d(48), nn.ReLU(inplace=True),
             nn.Conv2d(48, 64, 3, stride=2, padding=1), nn.BatchNorm2d(64), nn.ReLU(inplace=True),
+            nn.Conv2d(64, 96, 3, stride=2, padding=1), nn.BatchNorm2d(96), nn.ReLU(inplace=True),
             nn.AdaptiveAvgPool2d(2),
-            nn.Flatten(),  # 64*2*2 = 256
+            nn.Flatten(),  # 96*2*2 = 384
         )
         self.temporal_encoder = nn.Sequential(
-            nn.Conv2d(8, 16, 3, stride=2, padding=1), nn.BatchNorm2d(16), nn.ReLU(inplace=True),
-            nn.Conv2d(16, 32, 3, stride=2, padding=1), nn.BatchNorm2d(32), nn.ReLU(inplace=True),
-            nn.Conv2d(32, 32, 3, stride=2, padding=1), nn.BatchNorm2d(32), nn.ReLU(inplace=True),
+            nn.Conv2d(8, 24, 3, stride=2, padding=1), nn.BatchNorm2d(24), nn.ReLU(inplace=True),
+            nn.Conv2d(24, 48, 3, stride=2, padding=1), nn.BatchNorm2d(48), nn.ReLU(inplace=True),
+            nn.Conv2d(48, 48, 3, stride=2, padding=1), nn.BatchNorm2d(48), nn.ReLU(inplace=True),
             nn.AdaptiveAvgPool2d(2),
-            nn.Flatten(),  # 32*2*2 = 128
+            nn.Flatten(),  # 48*2*2 = 192
         )
         self.ax_encoder = nn.Sequential(
-            nn.Linear(ax_dim, 64), nn.ReLU(inplace=True),
-            nn.Linear(64, 64), nn.ReLU(inplace=True),
+            nn.Linear(ax_dim, 96), nn.ReLU(inplace=True),
+            nn.Linear(96, 96), nn.ReLU(inplace=True),
         )
         self.fusion = nn.Sequential(
-            nn.Linear(256 + 128 + 64, 128), nn.ReLU(inplace=True),
+            nn.Linear(384 + 192 + 96, 192), nn.ReLU(inplace=True),
             nn.Dropout(dropout),
         )
-        self.change_head = nn.Linear(128, NUM_CHANGE)
-        self.component_head = nn.Linear(128, NUM_COMPONENT)
-        self.intent_head = nn.Linear(128, NUM_INTENT)
-        self.confidence_head = nn.Linear(128, 1)
+        self.change_head = nn.Linear(192, NUM_CHANGE)
+        self.component_head = nn.Linear(192, NUM_COMPONENT)
+        self.intent_head = nn.Linear(192, NUM_INTENT)
+        self.confidence_head = nn.Linear(192, 1)
 
     def forward(self, frame: torch.Tensor, temporal: torch.Tensor,
                 ax: torch.Tensor) -> dict[str, torch.Tensor]:

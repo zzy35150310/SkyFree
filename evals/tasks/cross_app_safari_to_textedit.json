@@ -1,0 +1,63 @@
+{
+  "id": "cross_app_safari_to_textedit",
+  "title": "跨 App 复制网页到 TextEdit",
+  "description": "在 Safari 复制网页正文，切换到 TextEdit 粘贴并保存，验证跨应用剪贴板传递。",
+  "preconditions": [
+    "Safari 与 TextEdit 可用"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "Safari"
+    },
+    {
+      "op": "open_url",
+      "url": "https://example.com/article",
+      "page_text": "Thunder Agent 支持多光标并行与验证器。"
+    },
+    {
+      "op": "copy",
+      "source": "page"
+    },
+    {
+      "op": "open_app",
+      "app": "TextEdit"
+    },
+    {
+      "op": "paste"
+    },
+    {
+      "op": "hotkey",
+      "keys": "cmd+s",
+      "path": "article_copy.txt"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "file",
+      "path": "article_copy.txt",
+      "equals": "Thunder Agent 支持多光标并行与验证器。"
+    },
+    {
+      "type": "ax",
+      "query": {
+        "app": "TextEdit",
+        "role": "AXWindow",
+        "title": "TextEdit"
+      }
+    }
+  ],
+  "max_steps": 8,
+  "tags": [
+    "cross-app",
+    "safari",
+    "textedit",
+    "clipboard",
+    "regression"
+  ],
+  "mock": {
+    "seed_pages": {
+      "https://example.com/article": "Thunder Agent 支持多光标并行与验证器。"
+    }
+  }
+}

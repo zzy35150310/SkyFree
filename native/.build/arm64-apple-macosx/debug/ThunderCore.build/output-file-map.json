@@ -1,0 +1,68 @@
+{
+  "": {
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/primary.swiftdeps"
+  },
+  "/Users/zzy/code/thunder-agent/native/Sources/ThunderCore/AXTree.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/AXTree.d",
+    "object": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/AXTree.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/AXTree~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/AXTree.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/AXTree.dia"
+  },
+  "/Users/zzy/code/thunder-agent/native/Sources/ThunderCore/Actions.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Actions.d",
+    "object": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Actions.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Actions~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Actions.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Actions.dia"
+  },
+  "/Users/zzy/code/thunder-agent/native/Sources/ThunderCore/Capture.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Capture.d",
+    "object": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Capture.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Capture~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Capture.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Capture.dia"
+  },
+  "/Users/zzy/code/thunder-agent/native/Sources/ThunderCore/Daemon.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Daemon.d",
+    "object": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Daemon.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Daemon~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Daemon.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Daemon.dia"
+  },
+  "/Users/zzy/code/thunder-agent/native/Sources/ThunderCore/Hotkeys.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Hotkeys.d",
+    "object": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Hotkeys.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Hotkeys~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Hotkeys.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Hotkeys.dia"
+  },
+  "/Users/zzy/code/thunder-agent/native/Sources/ThunderCore/JSONValue.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/JSONValue.d",
+    "object": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/JSONValue.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/JSONValue~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/JSONValue.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/JSONValue.dia"
+  },
+  "/Users/zzy/code/thunder-agent/native/Sources/ThunderCore/KeyMap.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/KeyMap.d",
+    "object": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/KeyMap.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/KeyMap~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/KeyMap.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/KeyMap.dia"
+  },
+  "/Users/zzy/code/thunder-agent/native/Sources/ThunderCore/Permissions.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Permissions.d",
+    "object": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Permissions.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Permissions~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Permissions.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Permissions.dia"
+  },
+  "/Users/zzy/code/thunder-agent/native/Sources/ThunderCore/Protocol.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Protocol.d",
+    "object": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Protocol.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Protocol~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Protocol.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/Protocol.dia"
+  }
+}

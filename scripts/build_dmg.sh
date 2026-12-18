@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP_NAME="ThunderAgent"
+EXECUTABLE="ThunderAgentMenuBar"
+BUNDLE_ID="com.thunderagent.menubar"
+VERSION="${VERSION:-0.1.0}"
+DIST_DIR="$ROOT/dist"
+APP_DIR="$DIST_DIR/$APP_NAME.app"
+STAGING_DIR="$DIST_DIR/dmg-staging"
+DMG_PATH="$DIST_DIR/${APP_NAME}-${VERSION}.dmg"
+ENTITLEMENTS="$ROOT/apps/macos/Resources/ThunderAgent.entitlements"
+SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+
+cleanup() {
+    rm -rf "$STAGING_DIR"
+}
+trap cleanup EXIT
+
+echo "[build_dmg] 构建 Swift 可执行文件（release）..."
+swift build --package-path "$ROOT/apps/macos" -c release
+BIN_PATH="$(swift build --package-path "$ROOT/apps/macos" -c release --show-bin-path)/$EXECUTABLE"
+
+if [ ! -f "$BIN_PATH" ]; then
+    echo "[build_dmg] 未找到可执行文件: $BIN_PATH" >&2
+    exit 1
+fi
+
+echo "[build_dmg] 组装 .app bundle..."
+rm -rf "$APP_DIR" "$STAGING_DIR"
+mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/$EXECUTABLE"
+chmod +x "$APP_DIR/Contents/MacOS/$EXECUTABLE"
+
+cat > "$APP_DIR/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh_CN</string>
+    <key>CFBundleDisplayName</key>
+    <string>Thunder Agent</string>
+    <key>CFBundleExecutable</key>
+    <string>$EXECUTABLE</string>
+    <key>CFBundleIdentifier</key>
+    <string>$BUNDLE_ID</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>$APP_NAME</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$VERSION</string>
+    <key>CFBundleVersion</key>
+    <string>$VERSION</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSAccessibilityUsageDescription</key>
+    <string>Thunder Agent 需要辅助功能权限来读取界面元素并发送点击与键盘事件。</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>Thunder Agent 需要屏幕录制权限来捕获屏幕帧并执行本地帧差分。</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Thunder Agent 需要使用麦克风来接收语音指令（可选）。</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Thunder Agent 需要发送 Apple Events 来操控其他应用。</string>
+    <key>NSInputMonitoringUsageDescription</key>
+    <string>Thunder Agent 需要输入监控权限来识别用户接管并暂停自动操作。</string>
+</dict>
+</plist>
+PLIST
+
+printf 'APPL????' > "$APP_DIR/Contents/PkgInfo"
+
+echo "[build_dmg] 代码签名（identity: $SIGN_IDENTITY）..."
+if [ "$SIGN_IDENTITY" = "-" ]; then
+    codesign --force --deep --sign - "$APP_DIR"
+else
+    if [ ! -f "$ENTITLEMENTS" ]; then
+        echo "[build_dmg] 缺少 entitlements 文件: $ENTITLEMENTS" >&2
+        exit 1
+    fi
+    codesign --force --deep --options runtime --timestamp \
+        --entitlements "$ENTITLEMENTS" \
+        --sign "$SIGN_IDENTITY" "$APP_DIR"
+fi
+codesign --verify --deep --strict --verbose=2 "$APP_DIR"
+
+echo "[build_dmg] 创建 DMG..."
+mkdir -p "$STAGING_DIR"
+cp -R "$APP_DIR" "$STAGING_DIR/"
+ln -s /Applications "$STAGING_DIR/Applications"
+hdiutil create \
+    -volname "Thunder Agent" \
+    -srcfolder "$STAGING_DIR" \
+    -ov \
+    -format UDZO \
+    "$DMG_PATH"
+
+echo "[build_dmg] 完成: $DMG_PATH"

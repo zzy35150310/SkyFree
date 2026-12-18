@@ -139,11 +139,16 @@ def expected_calibration_error(conf: np.ndarray, correct: np.ndarray, n_bins: in
     return float(ece)
 
 
-def build_loaders(data_dir: str | Path, batch_size: int, seed: int,
-                  max_train: int | None = None, max_val: int | None = None
+def build_loaders(data_dir: str | Path | list[str | Path], batch_size: int, seed: int,
+                  max_train: int | None = None, max_val: int | None = None,
+                  augment: bool = False, augment_seed: int = 0
                   ) -> tuple[DataLoader, DataLoader]:
-    train_ds = FIMDataset(data_dir, "train", max_samples=max_train)
-    val_ds = FIMDataset(data_dir, "val", max_samples=max_val)
+    dirs = [d.strip() for d in str(data_dir).split(",") if d.strip()] if not isinstance(data_dir, list) else data_dir
+    train_sets = [FIMDataset(d, "train", max_samples=max_train, augment=augment,
+                             augment_seed=augment_seed) for d in dirs]
+    val_sets = [FIMDataset(d, "val", max_samples=max_val) for d in dirs]
+    train_ds = train_sets[0] if len(train_sets) == 1 else torch.utils.data.ConcatDataset(train_sets)
+    val_ds = val_sets[0] if len(val_sets) == 1 else torch.utils.data.ConcatDataset(val_sets)
     g = torch.Generator()
     g.manual_seed(seed)
     train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True,
@@ -157,22 +162,28 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
     np.random.seed(args.seed)
 
     data_dir = Path(args.data_dir)
-    if not (data_dir / "labels.jsonl").exists():
+    if "," not in str(args.data_dir) and not (data_dir / "labels.jsonl").exists():
         print(f"[data] {data_dir} missing, generating synthetic dataset "
-              f"(train={args.n_train}, val={args.n_val}, seed={args.data_seed})")
+              f"(train={args.n_train}, val={args.n_val}, seed={args.data_seed}, "
+              f"chinese={args.chinese})")
         generate_dataset(data_dir, args.n_train, args.n_val, seed=args.data_seed,
                          chinese=args.chinese, overwrite=True)
-    if not (data_dir / "labels.jsonl").exists():
+    if "," not in str(args.data_dir) and not (data_dir / "labels.jsonl").exists():
         raise FileNotFoundError(f"no labels.jsonl in {data_dir}")
 
-    records = load_records(data_dir)
-    print(f"[data] {data_dir}: {len(records)} samples "
+    data_dirs = [Path(d.strip()) for d in str(args.data_dir).split(",") if d.strip()]
+    for d in data_dirs:
+        if not (d / "labels.jsonl").exists():
+            raise FileNotFoundError(f"no labels.jsonl in {d}")
+    records = [r for d in data_dirs for r in load_records(d)]
+    print(f"[data] {args.data_dir}: {len(records)} samples "
           f"(train={sum(r['split']=='train' for r in records)}, "
           f"val={sum(r['split']=='val' for r in records)})")
 
     device = select_device(args.device)
     train_loader, val_loader = build_loaders(
-        data_dir, args.batch_size, args.seed, args.max_train, args.max_val)
+        args.data_dir, args.batch_size, args.seed, args.max_train, args.max_val,
+        augment=args.augment, augment_seed=args.seed + 1234)
     model = FIMModel().to(device)
     n_params = count_parameters(model)
     print(f"[model] FIM params={n_params:,} device={device}")
@@ -248,10 +259,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--n-val", type=int, default=200)
     p.add_argument("--data-seed", type=int, default=42)
     p.add_argument("--chinese", action="store_true")
-    p.add_argument("--epochs", type=int, default=4)
+    p.add_argument("--epochs", type=int, default=12)
     p.add_argument("--batch-size", type=int, default=64)
-    p.add_argument("--lr", type=float, default=3e-3)
+    p.add_argument("--lr", type=float, default=4e-3)
     p.add_argument("--weight-decay", type=float, default=1e-4)
+    p.add_argument("--augment", action=argparse.BooleanOptionalAction, default=True,
+                   help="apply real-screen augmentations to training frames (default: on)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default="auto", choices=["auto", "cpu", "mps"])
     p.add_argument("--max-train", type=int, default=None)

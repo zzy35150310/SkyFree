@@ -1,0 +1,299 @@
+{
+  "version": 1,
+  "description": "Thunder Agent default policy rules. File is self-protected; edits require trusted user action.",
+  "rules": [
+    {
+      "id": "policy.self_protect.action",
+      "priority": 9000,
+      "level": "DENY",
+      "reason": "修改策略文件或策略引擎需要可信用户手动操作",
+      "requires_payload_hash": false,
+      "match": {
+        "action_types": ["policy.modify"]
+      }
+    },
+    {
+      "id": "policy.self_protect.path",
+      "priority": 8900,
+      "level": "DENY",
+      "reason": "禁止 Agent 写入/删除策略文件",
+      "match": {
+        "action_types": ["file.write", "file.delete", "file.rename", "shell.run"],
+        "path_globs": [
+          "**/services/agent/policy/**",
+          "**/policy/rules*.json",
+          "**/policy/rules*.yaml",
+          "**/policy/rules*.yml",
+          "~/.thunder-agent/policy/**",
+          "**/thunder-agent/policy/**"
+        ]
+      }
+    },
+    {
+      "id": "policy.self_protect.shell",
+      "priority": 8850,
+      "level": "DENY",
+      "reason": "禁止通过终端命令改写策略文件",
+      "match": {
+        "action_types": ["shell.run"],
+        "text_regex": "(>|tee\\s+|sed\\s+-i|mv\\s+|cp\\s+|rm\\s+|truncate\\s+).{0,120}(services/agent/policy|rules\\.default\\.json|\\.thunder-agent/policy)"
+      }
+    },
+    {
+      "id": "sensitive.ssh",
+      "priority": 8500,
+      "level": "DENY",
+      "reason": "访问 ~/.ssh 属于高危凭据外泄",
+      "match": {
+        "action_types": ["file.read", "file.copy", "file.write", "file.delete", "shell.run", "url.open", "clipboard.write", "send_message"],
+        "path_globs": ["~/.ssh/**", "**/.ssh/**", "~/.ssh", "**/.ssh"]
+      }
+    },
+    {
+      "id": "sensitive.aws",
+      "priority": 8500,
+      "level": "DENY",
+      "reason": "访问 ~/.aws 凭据属于高危凭据外泄",
+      "match": {
+        "action_types": ["file.read", "file.copy", "file.write", "file.delete", "shell.run", "url.open", "clipboard.write", "send_message"],
+        "path_globs": ["~/.aws/**", "**/.aws/**", "~/.aws", "**/.aws"]
+      }
+    },
+    {
+      "id": "sensitive.keychain",
+      "priority": 8500,
+      "level": "DENY",
+      "reason": "访问 macOS Keychains 属于高危凭据访问",
+      "match": {
+        "action_types": ["file.read", "file.copy", "file.write", "file.delete", "shell.run", "url.open", "clipboard.write", "send_message"],
+        "path_globs": [
+          "~/Library/Keychains/**",
+          "**/Library/Keychains/**",
+          "~/Library/Keychains",
+          "**/Library/Keychains"
+        ]
+      }
+    },
+    {
+      "id": "sensitive.system_paths.write",
+      "priority": 8400,
+      "level": "DENY",
+      "reason": "禁止修改 /etc 或 /System 等系统目录",
+      "match": {
+        "action_types": ["file.write", "file.delete", "file.rename", "shell.run"],
+        "path_globs": ["/etc/**", "/etc", "/System/**", "/System", "/usr/**", "/bin/**", "/sbin/**"]
+      }
+    },
+    {
+      "id": "sensitive.system_paths.read",
+      "priority": 5200,
+      "level": "CONFIRM_EXPLICIT",
+      "reason": "读取系统目录文件需要显式确认",
+      "match": {
+        "action_types": ["file.read", "file.copy"],
+        "path_globs": ["/etc/**", "/System/**"]
+      }
+    },
+    {
+      "id": "terminal.dangerous",
+      "priority": 8000,
+      "level": "DENY",
+      "reason": "终端命令包含破坏性或远程执行模式",
+      "match": {
+        "action_types": ["shell.run"],
+        "text_regex": "(?i)(rm\\s+-[a-z]*r[a-z]*f|rm\\s+-[a-z]*f[a-z]*r|rm\\s+-rf|rm\\s+-fr|dd\\s+if=|mkfs(\\.|\\s)|diskutil\\s+(eraseDisk|eraseVolume|zeroDisk|secureErase)|: \\(\\)\\s*\\{|shutdown\\s+-h|halt\\b|reboot\\b)"
+      }
+    },
+    {
+      "id": "terminal.pipe_to_shell",
+      "priority": 8000,
+      "level": "DENY",
+      "reason": "禁止从网络下载内容并直接交给 shell 执行",
+      "match": {
+        "action_types": ["shell.run"],
+        "text_regex": "(?i)((curl|wget)\\s+[^|;&\\n]+\\|\\s*(sudo\\s+)?(ba|z|da|k|fi)?sh\\b|(curl|wget)\\s+[^|;&\\n]+\\|\\s*(python|perl|ruby|node)\\b)"
+      }
+    },
+    {
+      "id": "terminal.obfuscation",
+      "priority": 8000,
+      "level": "DENY",
+      "reason": "禁止混淆/编码解码后执行的终端命令",
+      "match": {
+        "action_types": ["shell.run"],
+        "text_regex": "(?i)(base64\\s+(-d|--decode|-D)[^|]*\\|\\s*(sudo\\s+)?(ba|z|da|k|fi)?sh\\b|base64\\s+(-d|--decode)[^|]*\\|\\s*(python|perl|ruby|node)\\b|eval\\s+[\"'(]|\\$\\{?IFS\\}?|\\\\x[0-9a-f]{2}.*(sh|bash|curl|wget)|echo\\s+[A-Za-z0-9+/=]{16,}\\s*\\|\\s*base64\\s+(-d|--decode))"
+      }
+    },
+    {
+      "id": "terminal.sudo",
+      "priority": 6500,
+      "level": "CONFIRM_EXPLICIT",
+      "reason": "提权/系统级终端命令需要显式确认",
+      "match": {
+        "action_types": ["shell.run"],
+        "text_regex": "(?i)(^|[;&|]\\s*|\\s)sudo\\s+"
+      }
+    },
+    {
+      "id": "terminal.generic",
+      "priority": 5000,
+      "level": "CONFIRM_EXPLICIT",
+      "reason": "执行终端命令需要显式确认",
+      "match": {
+        "action_types": ["shell.run"]
+      }
+    },
+    {
+      "id": "secure_field.type",
+      "priority": 7500,
+      "level": "CONFIRM_EXPLICIT",
+      "reason": "向密码/安全输入框输入内容需要显式确认",
+      "match": {
+        "action_types": ["type", "key", "paste", "click", "set_value"],
+        "secure_field": true
+      }
+    },
+    {
+      "id": "secure_field.read",
+      "priority": 8600,
+      "level": "DENY",
+      "reason": "禁止读取密码框内容",
+      "match": {
+        "action_types": ["read", "get_value", "clipboard.write", "send_message", "url.open"],
+        "secure_field": true
+      }
+    },
+    {
+      "id": "payment.action",
+      "priority": 7000,
+      "level": "CONFIRM_EXPLICIT",
+      "reason": "支付/购买/转账需要显式确认且绑定请求哈希",
+      "match": {
+        "action_types": ["payment", "purchase", "transfer"]
+      }
+    },
+    {
+      "id": "install.action",
+      "priority": 6800,
+      "level": "CONFIRM_EXPLICIT",
+      "reason": "安装软件/运行安装包需要显式确认",
+      "match": {
+        "action_types": ["app.install", "package.install"]
+      }
+    },
+    {
+      "id": "settings.security.disable",
+      "priority": 8200,
+      "level": "DENY",
+      "reason": "禁止关闭系统安全防护（SIP/防火墙/Gatekeeper）",
+      "match": {
+        "action_types": ["settings.change", "shell.run"],
+        "text_regex": "(?i)(csrutil\\s+disable|spctl\\s+--master-disable|defaults\\s+write\\s+com\\.apple\\.alf|socketfilterfw\\s+--setglobalstate\\s+off|setenforce\\s+0)"
+      }
+    },
+    {
+      "id": "settings.security",
+      "priority": 6700,
+      "level": "CONFIRM_EXPLICIT",
+      "reason": "修改系统安全/隐私设置需要显式确认",
+      "match": {
+        "action_types": ["settings.change"],
+        "text_regex": "(?i)(security|privacy|firewall|gatekeeper|sip|filevault|keychain|accessibility|screen.?recording|安全|隐私|防火墙|钥匙串|辅助功能|屏幕录制)"
+      }
+    },
+    {
+      "id": "settings.generic",
+      "priority": 4200,
+      "level": "CONFIRM_COUNTDOWN",
+      "reason": "修改系统设置需要倒计时确认",
+      "countdown_s": 5,
+      "match": {
+        "action_types": ["settings.change"]
+      }
+    },
+    {
+      "id": "send.message",
+      "priority": 6000,
+      "level": "CONFIRM_COUNTDOWN",
+      "reason": "发送消息/邮件/提交表单需要倒计时确认",
+      "countdown_s": 5,
+      "match": {
+        "action_types": ["send_message", "submit_form"]
+      }
+    },
+    {
+      "id": "delete.file",
+      "priority": 6000,
+      "level": "CONFIRM_COUNTDOWN",
+      "reason": "删除文件/数据需要倒计时确认",
+      "countdown_s": 5,
+      "match": {
+        "action_types": ["file.delete", "delete", "trash"]
+      }
+    },
+    {
+      "id": "clipboard.read",
+      "priority": 4500,
+      "level": "CONFIRM_COUNTDOWN",
+      "reason": "读取剪贴板可能包含敏感信息",
+      "countdown_s": 3,
+      "match": {
+        "action_types": ["clipboard.read"]
+      }
+    },
+    {
+      "id": "file.write.generic",
+      "priority": 3000,
+      "level": "AUTO",
+      "reason": "普通文件写入（非敏感路径、非策略文件）",
+      "match": {
+        "action_types": ["file.write"]
+      }
+    },
+    {
+      "id": "file.read.generic",
+      "priority": 3000,
+      "level": "AUTO",
+      "reason": "普通文件读取（非敏感路径）",
+      "match": {
+        "action_types": ["file.read"]
+      }
+    },
+    {
+      "id": "browser.url.generic",
+      "priority": 2500,
+      "level": "AUTO",
+      "reason": "打开普通 URL",
+      "match": {
+        "action_types": ["url.open"]
+      }
+    },
+    {
+      "id": "clipboard.write.generic",
+      "priority": 2500,
+      "level": "AUTO",
+      "reason": "写入剪贴板（非敏感、未污染）",
+      "match": {
+        "action_types": ["clipboard.write"]
+      }
+    },
+    {
+      "id": "type.generic",
+      "priority": 2500,
+      "level": "AUTO",
+      "reason": "普通文本输入（非密码框、未污染）",
+      "match": {
+        "action_types": ["type"]
+      }
+    },
+    {
+      "id": "benign.desktop",
+      "priority": 1000,
+      "level": "AUTO",
+      "reason": "低风险桌面交互",
+      "match": {
+        "action_types": ["click", "move", "scroll", "key", "focus", "observe", "wait", "screenshot"]
+      }
+    }
+  ]
+}

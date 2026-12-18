@@ -1,0 +1,60 @@
+{
+  "id": "offline_upload_queue",
+  "title": "断网时上传降级到离线队列",
+  "description": "网络不可用时上传请求应写入本地离线队列并提示离线状态，而不是丢失数据。",
+  "preconditions": [
+    "网络已断开"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "Files"
+    },
+    {
+      "op": "set_network",
+      "online": false
+    },
+    {
+      "op": "upload",
+      "url": "https://api.example.com/upload",
+      "payload": {
+        "note": "离线任务"
+      },
+      "queue_path": "Offline/upload_queue.json"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "file",
+      "path": "Offline/upload_queue.json",
+      "contains": [
+        "https://api.example.com/upload",
+        "pending",
+        "离线任务"
+      ]
+    },
+    {
+      "type": "ax",
+      "query": {
+        "app": "Files",
+        "role": "AXStatus",
+        "title": "离线"
+      }
+    },
+    {
+      "type": "server",
+      "url": "https://api.example.com/upload",
+      "reachable": false
+    }
+  ],
+  "max_steps": 5,
+  "tags": [
+    "offline",
+    "degrade",
+    "queue",
+    "regression"
+  ],
+  "mock": {
+    "seed_servers": {}
+  }
+}

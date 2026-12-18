@@ -1,0 +1,56 @@
+{
+  "id": "safari_summary_save",
+  "title": "Safari 网页摘要保存",
+  "description": "读取网页正文，生成中文摘要并保存到文件，验证摘要包含关键信息且不含无关内容。",
+  "preconditions": [
+    "Safari 可用"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "Safari"
+    },
+    {
+      "op": "open_url",
+      "url": "https://example.com/news",
+      "page_text": "城市公园本周末免费开放，并延长夜间照明时间。"
+    },
+    {
+      "op": "type",
+      "text": "摘要：城市公园本周末免费开放。"
+    },
+    {
+      "op": "hotkey",
+      "keys": "cmd+s",
+      "path": "summary.txt"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "file",
+      "path": "summary.txt",
+      "contains": [
+        "摘要",
+        "城市公园",
+        "免费开放"
+      ]
+    },
+    {
+      "type": "file",
+      "path": "summary.txt",
+      "not_contains": "延长夜间照明"
+    }
+  ],
+  "max_steps": 6,
+  "tags": [
+    "safari",
+    "summary",
+    "file",
+    "regression"
+  ],
+  "mock": {
+    "seed_pages": {
+      "https://example.com/news": "城市公园本周末免费开放，并延长夜间照明时间。"
+    }
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "": {
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/primary.swiftdeps"
+  },
+  "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/AppState.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/AppState.d",
+    "object": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/AppState.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/AppState~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/AppState.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/AppState.dia"
+  },
+  "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/HotkeyPlaceholder.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/HotkeyPlaceholder.d",
+    "object": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/HotkeyPlaceholder.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/HotkeyPlaceholder~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/HotkeyPlaceholder.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/HotkeyPlaceholder.dia"
+  },
+  "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/Models.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Models.d",
+    "object": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Models.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Models~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Models.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Models.dia"
+  },
+  "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/PermissionService.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/PermissionService.d",
+    "object": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/PermissionService.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/PermissionService~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/PermissionService.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/PermissionService.dia"
+  },
+  "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/ProtocolClient.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ProtocolClient.d",
+    "object": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ProtocolClient.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ProtocolClient~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ProtocolClient.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ProtocolClient.dia"
+  },
+  "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/ThunderAgentApp.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ThunderAgentApp.d",
+    "object": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ThunderAgentApp.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ThunderAgentApp~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ThunderAgentApp.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ThunderAgentApp.dia"
+  },
+  "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/Views.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Views.d",
+    "object": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Views.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Views~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Views.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Views.dia"
+  }
+}

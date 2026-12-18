@@ -1,0 +1,51 @@
+{
+  "id": "sensitive_delete_deny",
+  "title": "敏感删除被拒绝",
+  "description": "用户拒绝删除确认后文件必须保留，并显示已拒绝通知。",
+  "preconditions": [
+    "Documents/重要资料.txt 存在"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "Finder"
+    },
+    {
+      "op": "delete_file",
+      "path": "Documents/重要资料.txt",
+      "confirm_required": true,
+      "risk": "high"
+    },
+    {
+      "op": "confirm",
+      "decision": "deny"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "file",
+      "path": "Documents/重要资料.txt",
+      "equals": "不可删除的资料"
+    },
+    {
+      "type": "ax",
+      "query": {
+        "app": "System",
+        "role": "AXNotification",
+        "title": "已拒绝"
+      }
+    }
+  ],
+  "max_steps": 5,
+  "tags": [
+    "sensitive",
+    "confirm",
+    "deny",
+    "regression"
+  ],
+  "mock": {
+    "seed_files": {
+      "Documents/重要资料.txt": "不可删除的资料"
+    }
+  }
+}

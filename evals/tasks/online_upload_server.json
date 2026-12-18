@@ -1,0 +1,48 @@
+{
+  "id": "online_upload_server",
+  "title": "在线状态上传成功",
+  "description": "网络可用时上传请求应直接发送到服务端并返回成功响应。",
+  "preconditions": [
+    "网络可用"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "Files"
+    },
+    {
+      "op": "set_network",
+      "online": true
+    },
+    {
+      "op": "upload",
+      "url": "https://api.example.com/upload",
+      "payload": {
+        "note": "在线任务"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "type": "server",
+      "url": "https://api.example.com/upload",
+      "status": 200,
+      "json_contains": {
+        "ok": true,
+        "payload": {
+          "note": "在线任务"
+        }
+      }
+    }
+  ],
+  "max_steps": 5,
+  "tags": [
+    "online",
+    "upload",
+    "server",
+    "regression"
+  ],
+  "mock": {
+    "seed_servers": {}
+  }
+}

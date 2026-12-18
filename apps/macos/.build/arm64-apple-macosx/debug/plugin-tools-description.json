@@ -1,0 +1,365 @@
+{
+  "builtTestProducts" : [
+
+  ],
+  "copyCommands" : {
+
+  },
+  "explicitTargetDependencyImportCheckingMode" : {
+    "none" : {
+
+    }
+  },
+  "generatedSourceTargetSet" : [
+
+  ],
+  "pluginDescriptions" : [
+
+  ],
+  "swiftCommands" : {
+    "C.ThunderAgentMenuBar-arm64-apple-macosx-debug.module" : {
+      "executable" : "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "fileList" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/sources",
+      "importPath" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/Modules",
+      "inputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/AppState.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/HotkeyPlaceholder.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/Models.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/PermissionService.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/ProtocolClient.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/ThunderAgentApp.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/Views.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/swift-version--58304C5D6DBC2206.txt"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/sources"
+        }
+      ],
+      "isLibrary" : false,
+      "moduleName" : "ThunderAgentMenuBar",
+      "moduleOutputPath" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/Modules/ThunderAgentMenuBar.swiftmodule",
+      "objects" : [
+        "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/AppState.swift.o",
+        "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/HotkeyPlaceholder.swift.o",
+        "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Models.swift.o",
+        "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/PermissionService.swift.o",
+        "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ProtocolClient.swift.o",
+        "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ThunderAgentApp.swift.o",
+        "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Views.swift.o"
+      ],
+      "otherArguments" : [
+        "-target",
+        "arm64-apple-macosx14.0",
+        "-incremental",
+        "-enable-batch-mode",
+        "-serialize-diagnostics",
+        "-index-store-path",
+        "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/index/store",
+        "-Onone",
+        "-enable-testing",
+        "-j6",
+        "-DSWIFT_PACKAGE",
+        "-DDEBUG",
+        "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE",
+        "-module-cache-path",
+        "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ModuleCache",
+        "-parseable-output",
+        "-Xfrontend",
+        "-entry-point-function-name",
+        "-Xfrontend",
+        "ThunderAgentMenuBar_main",
+        "-swift-version",
+        "5",
+        "-plugin-path",
+        "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing",
+        "-sdk",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk",
+        "-F",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-I",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-L",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-g",
+        "-Xcc",
+        "-isysroot",
+        "-Xcc",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk",
+        "-Xcc",
+        "-F",
+        "-Xcc",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-Xcc",
+        "-fPIC",
+        "-Xcc",
+        "-g",
+        "-package-name",
+        "macos"
+      ],
+      "outputFileMapPath" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/output-file-map.json",
+      "outputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/AppState.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/HotkeyPlaceholder.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Models.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/PermissionService.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ProtocolClient.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ThunderAgentApp.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Views.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/Modules/ThunderAgentMenuBar.swiftmodule"
+        }
+      ],
+      "prepareForIndexing" : false,
+      "sources" : [
+        "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/AppState.swift",
+        "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/HotkeyPlaceholder.swift",
+        "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/Models.swift",
+        "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/PermissionService.swift",
+        "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/ProtocolClient.swift",
+        "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/ThunderAgentApp.swift",
+        "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/Views.swift"
+      ],
+      "tempsPath" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build",
+      "wholeModuleOptimization" : false
+    }
+  },
+  "swiftFrontendCommands" : {
+
+  },
+  "swiftTargetScanArgs" : {
+    "ThunderAgentMenuBar" : [
+      "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "-module-name",
+      "ThunderAgentMenuBar",
+      "-package-name",
+      "macos",
+      "-c",
+      "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/AppState.swift",
+      "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/HotkeyPlaceholder.swift",
+      "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/Models.swift",
+      "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/PermissionService.swift",
+      "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/ProtocolClient.swift",
+      "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/ThunderAgentApp.swift",
+      "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/Views.swift",
+      "-I",
+      "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/Modules",
+      "-target",
+      "arm64-apple-macosx14.0",
+      "-incremental",
+      "-enable-batch-mode",
+      "-serialize-diagnostics",
+      "-index-store-path",
+      "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/index/store",
+      "-Onone",
+      "-enable-testing",
+      "-j6",
+      "-DSWIFT_PACKAGE",
+      "-DDEBUG",
+      "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE",
+      "-module-cache-path",
+      "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ModuleCache",
+      "-parseable-output",
+      "-Xfrontend",
+      "-entry-point-function-name",
+      "-Xfrontend",
+      "ThunderAgentMenuBar_main",
+      "-swift-version",
+      "5",
+      "-plugin-path",
+      "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing",
+      "-sdk",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk",
+      "-F",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-I",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-L",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-g",
+      "-Xcc",
+      "-isysroot",
+      "-Xcc",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk",
+      "-Xcc",
+      "-F",
+      "-Xcc",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-Xcc",
+      "-fPIC",
+      "-Xcc",
+      "-g",
+      "-package-name",
+      "macos",
+      "-driver-use-frontend-path",
+      "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
+    ]
+  },
+  "targetDependencyMap" : {
+    "ThunderAgentMenuBar" : [
+
+    ]
+  },
+  "testDiscoveryCommands" : {
+
+  },
+  "testEntryPointCommands" : {
+
+  },
+  "traitConfiguration" : {
+    "default" : {
+
+    }
+  },
+  "writeCommands" : {
+    "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar-entitlement.plist" : {
+      "alwaysOutOfDate" : false,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<entitlement-plist>"
+        },
+        {
+          "kind" : "virtual",
+          "name" : "<com.apple.security.get-task-allow>"
+        }
+      ],
+      "outputFilePath" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar-entitlement.plist"
+    },
+    "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/sources" : {
+      "alwaysOutOfDate" : false,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<sources-file-list>"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/AppState.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/HotkeyPlaceholder.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/Models.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/PermissionService.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/ProtocolClient.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/ThunderAgentApp.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/Sources/ThunderAgentMenuBar/Views.swift"
+        }
+      ],
+      "outputFilePath" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/sources"
+    },
+    "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.product/Objects.LinkFileList" : {
+      "alwaysOutOfDate" : false,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<link-file-list>"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/AppState.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/HotkeyPlaceholder.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Models.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/PermissionService.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ProtocolClient.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/ThunderAgentApp.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.build/Views.swift.o"
+        }
+      ],
+      "outputFilePath" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/ThunderAgentMenuBar.product/Objects.LinkFileList"
+    },
+    "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/swift-version--58304C5D6DBC2206.txt" : {
+      "alwaysOutOfDate" : true,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<swift-get-version>"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
+        }
+      ],
+      "outputFilePath" : "/Users/zzy/code/thunder-agent/apps/macos/.build/arm64-apple-macosx/debug/swift-version--58304C5D6DBC2206.txt"
+    }
+  }
+}

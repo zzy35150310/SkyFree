@@ -1,0 +1,12 @@
+{
+  "": {
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/thunder_agentd.build/primary.swiftdeps"
+  },
+  "/Users/zzy/code/thunder-agent/native/Sources/thunder-agentd/main.swift": {
+    "dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/thunder_agentd.build/main.d",
+    "object": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/thunder_agentd.build/main.swift.o",
+    "swiftmodule": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/thunder_agentd.build/main~partial.swiftmodule",
+    "swift-dependencies": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/thunder_agentd.build/main.swiftdeps",
+    "diagnostics": "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/thunder_agentd.build/main.dia"
+  }
+}

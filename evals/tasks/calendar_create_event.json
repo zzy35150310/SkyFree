@@ -1,0 +1,50 @@
+{
+  "id": "calendar_create_event",
+  "title": "日历创建会议事件",
+  "description": "在日历中创建产品评审事件并验证事件标题与起止时间。",
+  "preconditions": [
+    "日历可用"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "Calendar"
+    },
+    {
+      "op": "create_event",
+      "app": "Calendar",
+      "title": "产品评审",
+      "start": "2026-12-19 10:00",
+      "end": "2026-12-19 11:00"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "ax",
+      "query": {
+        "app": "Calendar",
+        "role": "AXEvent",
+        "title": "产品评审",
+        "value_contains": "2026-12-19 10:00"
+      }
+    },
+    {
+      "type": "ax",
+      "query": {
+        "app": "Calendar",
+        "role": "AXEvent",
+        "title": "产品评审",
+        "value_contains": "2026-12-19 11:00"
+      }
+    }
+  ],
+  "max_steps": 4,
+  "tags": [
+    "calendar",
+    "ax",
+    "regression"
+  ],
+  "mock": {
+    "seed_ax": []
+  }
+}

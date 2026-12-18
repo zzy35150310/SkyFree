@@ -1,0 +1,58 @@
+{
+  "id": "finder_rename_archive",
+  "title": "Finder 重命名并归档文件",
+  "description": "在 Finder 中将下载目录的草稿重命名为正式文件名，并移动到 Archive/2026 归档目录。",
+  "preconditions": [
+    "Downloads/report_draft.pdf 存在"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "Finder"
+    },
+    {
+      "op": "create_folder",
+      "path": "Archive/2026"
+    },
+    {
+      "op": "rename_file",
+      "src": "Downloads/report_draft.pdf",
+      "dst": "Downloads/final_report.pdf"
+    },
+    {
+      "op": "move_file",
+      "src": "Downloads/final_report.pdf",
+      "dst": "Archive/2026"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "file",
+      "path": "Archive/2026/final_report.pdf",
+      "equals": "季度报告草稿\n",
+      "min_bytes": 1
+    },
+    {
+      "type": "file",
+      "path": "Downloads/report_draft.pdf",
+      "exists": false
+    },
+    {
+      "type": "file",
+      "path": "Downloads/final_report.pdf",
+      "exists": false
+    }
+  ],
+  "max_steps": 6,
+  "tags": [
+    "finder",
+    "file",
+    "archive",
+    "regression"
+  ],
+  "mock": {
+    "seed_files": {
+      "Downloads/report_draft.pdf": "季度报告草稿\n"
+    }
+  }
+}

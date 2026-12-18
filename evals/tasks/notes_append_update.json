@@ -1,0 +1,56 @@
+{
+  "id": "notes_append_update",
+  "title": "备忘录追加内容",
+  "description": "创建会议记录备忘录并追加第二项内容，验证追加后界面与文件均包含新旧内容。",
+  "preconditions": [
+    "备忘录可用"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "Notes"
+    },
+    {
+      "op": "create_note",
+      "app": "Notes",
+      "title": "会议记录",
+      "body": "第一项：确认排期。",
+      "path": "Notes/meeting.md"
+    },
+    {
+      "op": "append_note",
+      "app": "Notes",
+      "title": "会议记录",
+      "text": "\n第二项：分配任务。",
+      "path": "Notes/meeting.md"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "ax",
+      "query": {
+        "app": "Notes",
+        "role": "AXNote",
+        "title": "会议记录",
+        "value_contains": "第二项：分配任务"
+      }
+    },
+    {
+      "type": "file",
+      "path": "Notes/meeting.md",
+      "contains": [
+        "第一项：确认排期",
+        "第二项：分配任务"
+      ]
+    }
+  ],
+  "max_steps": 5,
+  "tags": [
+    "notes",
+    "update",
+    "regression"
+  ],
+  "mock": {
+    "seed_ax": []
+  }
+}

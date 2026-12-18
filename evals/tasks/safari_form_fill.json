@@ -1,0 +1,76 @@
+{
+  "id": "safari_form_fill",
+  "title": "Safari 表单填写与提交",
+  "description": "打开 Safari 表单页，填写关键词输入框并点击提交按钮，验证表单字段值正确。",
+  "preconditions": [
+    "Safari 可用"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "Safari"
+    },
+    {
+      "op": "open_url",
+      "url": "https://example.com/form",
+      "page_text": "搜索表单：关键词"
+    },
+    {
+      "op": "fill_field",
+      "app": "Safari",
+      "label": "关键词",
+      "value": "雷神 Agent"
+    },
+    {
+      "op": "click",
+      "target": "提交"
+    },
+    {
+      "op": "ax_set",
+      "app": "Safari",
+      "role": "AXButton",
+      "title": "提交",
+      "value": "done"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "ax",
+      "query": {
+        "app": "Safari",
+        "role": "AXTextField",
+        "title": "关键词",
+        "value": "雷神 Agent"
+      }
+    },
+    {
+      "type": "ax",
+      "query": {
+        "app": "Safari",
+        "role": "AXButton",
+        "title": "提交",
+        "value": "done"
+      }
+    },
+    {
+      "type": "ax",
+      "query": {
+        "app": "Safari",
+        "role": "AXWebArea",
+        "title": "https://example.com/form"
+      }
+    }
+  ],
+  "max_steps": 7,
+  "tags": [
+    "safari",
+    "form",
+    "ax",
+    "regression"
+  ],
+  "mock": {
+    "seed_pages": {
+      "https://example.com/form": "搜索表单：关键词"
+    }
+  }
+}

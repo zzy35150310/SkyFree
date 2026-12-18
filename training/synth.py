@@ -57,8 +57,15 @@ _CJK_FONT_PATHS = [
 _FONT_CACHE: dict[tuple[bool, int], ImageFont.FreeTypeFont | ImageFont.ImageFont] = {}
 
 
+def cjk_font_path() -> str | None:
+    for p in _CJK_FONT_PATHS:
+        if os.path.exists(p):
+            return p
+    return None
+
+
 def _has_cjk_font() -> bool:
-    return any(os.path.exists(p) for p in _CJK_FONT_PATHS)
+    return cjk_font_path() is not None
 
 
 def _get_font(chinese: bool, size: int = 12):
@@ -867,6 +874,7 @@ def generate_dataset(out_dir: str | Path, n_train: int = 800, n_val: int = 200,
         "n_train": sum(1 for r in records if r["split"] == "train"),
         "n_val": sum(1 for r in records if r["split"] == "val"),
         "chinese": chinese,
+        "cjk_font": cjk_font_path() if chinese else None,
         "image_size": IMAGE_SIZE,
         "seq_len": SEQ_LEN,
         "seq_size": SEQ_SIZE,

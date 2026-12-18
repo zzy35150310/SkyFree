@@ -1,0 +1,58 @@
+{
+  "id": "calendar_reschedule_event",
+  "title": "日历改期已有事件",
+  "description": "创建周会后将其改期到次日，验证旧时间不再存在且新时间生效。",
+  "preconditions": [
+    "日历可用"
+  ],
+  "steps": [
+    {
+      "op": "open_app",
+      "app": "Calendar"
+    },
+    {
+      "op": "create_event",
+      "app": "Calendar",
+      "title": "周会",
+      "start": "2026-12-19 09:00",
+      "end": "2026-12-19 09:30"
+    },
+    {
+      "op": "reschedule_event",
+      "app": "Calendar",
+      "title": "周会",
+      "start": "2026-12-20 14:00",
+      "end": "2026-12-20 15:00"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "ax",
+      "query": {
+        "app": "Calendar",
+        "role": "AXEvent",
+        "title": "周会",
+        "value_contains": "2026-12-20 14:00"
+      }
+    },
+    {
+      "type": "ax",
+      "query": {
+        "app": "Calendar",
+        "role": "AXEvent",
+        "title": "周会",
+        "value_contains": "2026-12-19 09:00"
+      },
+      "exists": false
+    }
+  ],
+  "max_steps": 5,
+  "tags": [
+    "calendar",
+    "update",
+    "regression"
+  ],
+  "mock": {
+    "seed_ax": []
+  }
+}

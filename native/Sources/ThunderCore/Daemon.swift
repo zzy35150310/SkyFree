@@ -1,0 +1,377 @@
+import Foundation
+import CoreGraphics
+
+public final class Daemon: @unchecked Sendable {
+    private let captureManager = CaptureManager()
+    private let axCache = AXElementCache()
+    private let epochController = EpochController()
+    private lazy var executor = ActionExecutor(axCache: axCache, epochController: epochController)
+    private let hotkeys = HotkeyManager()
+
+    private let writeLock = NSLock()
+    private var lastPermissions: PermissionSnapshot?
+    private var permissionTimer: Timer?
+    private var signalSources: [DispatchSourceSignal] = []
+    private let startedAt = Date()
+    private var started = false
+
+    public init() {}
+
+    public func start() {
+        guard !started else { return }
+        started = true
+
+        hotkeys.onEvent = { [weak self] name, data in
+            self?.emit(event: name, data: data)
+        }
+        hotkeys.start()
+
+        let initial = Permissions.snapshot(request: false)
+        lastPermissions = initial
+
+        let timer = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+            self?.pollPermissions()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        permissionTimer = timer
+
+        installSignalHandlers()
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self?.readLoop()
+        }
+    }
+
+    private func installSignalHandlers() {
+        for sig in [SIGINT, SIGTERM] {
+            signal(sig, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            source.setEventHandler { [weak self] in
+                self?.shutdown()
+            }
+            source.resume()
+            signalSources.append(source)
+        }
+    }
+
+    private func readLoop() {
+        while let line = readLine(strippingNewline: true) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            handleLine(trimmed)
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.shutdown()
+        }
+    }
+
+    private func handleLine(_ line: String) {
+        let request: Request
+        do {
+            request = try ProtocolCodec.decodeRequest(line: line)
+        } catch let error as ProtocolError {
+            writeResponse(ProtocolCodec.errorResponse(id: nil, code: error.code, message: error.message))
+            return
+        } catch {
+            writeResponse(ProtocolCodec.errorResponse(id: nil, code: "invalid_json", message: error.localizedDescription))
+            return
+        }
+
+        let response = process(request)
+        writeResponse(response)
+
+        if request.type == "shutdown" {
+            DispatchQueue.main.async { [weak self] in
+                self?.shutdown()
+            }
+        }
+    }
+
+    private func process(_ request: Request) -> Response {
+        let id = request.id
+        let params: JSONValue = request.params ?? .object([:])
+
+        switch request.type {
+        case "ping":
+            let result = JSONValue.object([
+                "pong": .bool(true),
+                "version": .string(thunderDaemonVersion),
+                "pid": .number(Double(getpid())),
+                "uptime_ms": .number((Date().timeIntervalSince(startedAt) * 1000).rounded())
+            ])
+            return ProtocolCodec.okResponse(id: id, result: result)
+
+        case "permissions":
+            let wantsRequest = params["request"]?.boolValue ?? false
+            let snapshot = Permissions.snapshot(request: wantsRequest)
+            updatePermissions(snapshot, emit: true)
+            if wantsRequest && !hotkeys.eventTapActive {
+                DispatchQueue.main.async { [weak self] in
+                    self?.hotkeys.reinstallEventTap()
+                }
+            }
+            do {
+                return ProtocolCodec.okResponse(id: id, result: try JSONValue.fromEncodable(snapshot))
+            } catch {
+                return ProtocolCodec.errorResponse(id: id, code: "internal_error", message: error.localizedDescription)
+            }
+
+        case "capture":
+            let format = ImageFormat(rawValue: params["format"]?.stringValue?.lowercased() ?? "png") ?? .png
+            let options = CaptureOptions(
+                displayIndex: params["display"]?.intValue ?? params["display_index"]?.intValue,
+                windowID: (params["window_id"]?.intValue ?? params["window"]?.intValue).map { UInt32($0) },
+                includeCursor: params["include_cursor"]?.boolValue ?? false,
+                path: params["path"]?.stringValue,
+                format: format,
+                jpegQuality: params["quality"]?.doubleValue ?? 0.8
+            )
+            do {
+                let result = try captureManager.capture(options)
+                return ProtocolCodec.okResponse(id: id, result: try JSONValue.fromEncodable(result))
+            } catch let error as CaptureError {
+                return ProtocolCodec.errorResponse(id: id, code: error.code, message: error.localizedDescription)
+            } catch {
+                return ProtocolCodec.errorResponse(id: id, code: "capture_failed", message: error.localizedDescription)
+            }
+
+        case "ax_snapshot":
+            let pid = params["pid"]?.intValue.map { Int32($0) }
+            let maxNodes = params["max_nodes"]?.intValue ?? 300
+            let maxDepth = params["max_depth"]?.intValue ?? 8
+            do {
+                let result = try AXTree.snapshot(
+                    pid: pid,
+                    maxNodes: maxNodes,
+                    maxDepth: maxDepth,
+                    cache: axCache
+                )
+                return ProtocolCodec.okResponse(id: id, result: try JSONValue.fromEncodable(result))
+            } catch let error as AXTreeError {
+                let code: String
+                switch error {
+                case .notTrusted:
+                    code = "permission_denied"
+                case .noFrontmostApplication, .appNotRunning:
+                    code = "not_found"
+                }
+                return ProtocolCodec.errorResponse(id: id, code: code, message: error.localizedDescription)
+            } catch {
+                return ProtocolCodec.errorResponse(id: id, code: "ax_failed", message: error.localizedDescription)
+            }
+
+        case "exec":
+            let actionValue = params["action"] ?? request.params ?? .null
+            let action: Action
+            do {
+                action = try Action.parse(actionValue)
+            } catch {
+                return ProtocolCodec.errorResponse(id: id, code: "invalid_request", message: error.localizedDescription)
+            }
+            let epoch = params["epoch"]?.intValue
+            do {
+                let outcome = try executor.execute(action, epoch: epoch)
+                return ProtocolCodec.okResponse(id: id, result: try JSONValue.fromEncodable(outcome))
+            } catch let error as ActionError {
+                return ProtocolCodec.errorResponse(id: id, code: error.code, message: error.localizedDescription)
+            } catch {
+                return ProtocolCodec.errorResponse(id: id, code: "action_failed", message: error.localizedDescription)
+            }
+
+        case "cancel":
+            let epoch = params["epoch"]?.intValue
+            let current = epochController.cancel(epoch: epoch)
+            let result = JSONValue.object([
+                "cancelled": .bool(true),
+                "epoch": .number(Double(current))
+            ])
+            return ProtocolCodec.okResponse(id: id, result: result)
+
+        case "hotkey":
+            return handleHotkey(id: id, params: params)
+
+        case "stream_start":
+            let format = ImageFormat(rawValue: params["format"]?.stringValue?.lowercased() ?? "jpeg") ?? .jpeg
+            let options = StreamOptions(
+                displayIndex: params["display"]?.intValue ?? params["display_index"]?.intValue,
+                windowID: (params["window_id"]?.intValue ?? params["window"]?.intValue).map { UInt32($0) },
+                fps: params["fps"]?.doubleValue ?? 10,
+                includeCursor: params["include_cursor"]?.boolValue ?? false,
+                format: format,
+                jpegQuality: params["quality"]?.doubleValue ?? 0.6
+            )
+            do {
+                let result = try captureManager.startStream(options: options) { [weak self] frame in
+                    guard let self else { return }
+                    if let value = try? JSONValue.fromEncodable(frame) {
+                        self.emit(event: "frame", data: value)
+                    }
+                }
+                return ProtocolCodec.okResponse(id: id, result: try JSONValue.fromEncodable(result))
+            } catch let error as CaptureError {
+                return ProtocolCodec.errorResponse(id: id, code: error.code, message: error.localizedDescription)
+            } catch {
+                return ProtocolCodec.errorResponse(id: id, code: "capture_failed", message: error.localizedDescription)
+            }
+
+        case "stream_stop":
+            let streamID = params["stream_id"]?.stringValue
+            do {
+                let stopped = try captureManager.stopStream(id: streamID)
+                return ProtocolCodec.okResponse(
+                    id: id,
+                    result: .object(["stopped": .number(Double(stopped))])
+                )
+            } catch let error as CaptureError {
+                return ProtocolCodec.errorResponse(id: id, code: error.code, message: error.localizedDescription)
+            } catch {
+                return ProtocolCodec.errorResponse(id: id, code: "capture_failed", message: error.localizedDescription)
+            }
+
+        case "shutdown":
+            return ProtocolCodec.okResponse(
+                id: id,
+                result: .object(["ok": .bool(true), "shutting_down": .bool(true)])
+            )
+
+        default:
+            return ProtocolCodec.errorResponse(
+                id: id,
+                code: "unknown_type",
+                message: "Unknown request type '\(request.type)'"
+            )
+        }
+    }
+
+    private func handleHotkey(id: JSONValue?, params: JSONValue) -> Response {
+        let op = (params["op"]?.stringValue ?? params["action"]?.stringValue ?? "list").lowercased()
+        switch op {
+        case "register":
+            guard let hotkeyID = params["id"]?.stringValue,
+                  let accelerator = params["accelerator"]?.stringValue else {
+                return ProtocolCodec.errorResponse(
+                    id: id,
+                    code: "invalid_request",
+                    message: "hotkey register requires 'id' and 'accelerator'"
+                )
+            }
+            var info: HotkeyInfo?
+            var failure: Error?
+            DispatchQueue.main.sync {
+                do {
+                    info = try hotkeys.register(id: hotkeyID, accelerator: accelerator)
+                } catch {
+                    failure = error
+                }
+            }
+            if let failure {
+                return ProtocolCodec.errorResponse(id: id, code: "hotkey_failed", message: failure.localizedDescription)
+            }
+            guard let info, let value = try? JSONValue.fromEncodable(info) else {
+                return ProtocolCodec.errorResponse(id: id, code: "internal_error", message: "failed to encode hotkey info")
+            }
+            return ProtocolCodec.okResponse(id: id, result: value)
+
+        case "unregister":
+            guard let hotkeyID = params["id"]?.stringValue else {
+                return ProtocolCodec.errorResponse(
+                    id: id,
+                    code: "invalid_request",
+                    message: "hotkey unregister requires 'id'"
+                )
+            }
+            var failure: Error?
+            DispatchQueue.main.sync {
+                do {
+                    try hotkeys.unregister(id: hotkeyID)
+                } catch {
+                    failure = error
+                }
+            }
+            if let failure {
+                return ProtocolCodec.errorResponse(id: id, code: "not_found", message: failure.localizedDescription)
+            }
+            return ProtocolCodec.okResponse(
+                id: id,
+                result: .object(["unregistered": .string(hotkeyID)])
+            )
+
+        case "reinstall_tap", "refresh_tap":
+            DispatchQueue.main.async { [weak self] in
+                self?.hotkeys.reinstallEventTap()
+            }
+            return ProtocolCodec.okResponse(id: id, result: .object(["ok": .bool(true)]))
+
+        case "list":
+            var infos: [HotkeyInfo] = []
+            var tapActive = false
+            DispatchQueue.main.sync {
+                infos = hotkeys.list()
+                tapActive = hotkeys.eventTapActive
+            }
+            let encoded = (try? JSONValue.fromEncodable(infos)) ?? .array([])
+            return ProtocolCodec.okResponse(
+                id: id,
+                result: .object([
+                    "hotkeys": encoded,
+                    "event_tap": .bool(tapActive)
+                ])
+            )
+
+        default:
+            return ProtocolCodec.errorResponse(
+                id: id,
+                code: "invalid_request",
+                message: "Unknown hotkey op '\(op)'"
+            )
+        }
+    }
+
+    private func updatePermissions(_ snapshot: PermissionSnapshot, emit shouldEmit: Bool) {
+        let previous = lastPermissions
+        lastPermissions = snapshot
+        guard shouldEmit, let previous, previous != snapshot else { return }
+        guard let currentValue = try? JSONValue.fromEncodable(snapshot),
+              let previousValue = try? JSONValue.fromEncodable(previous) else {
+            return
+        }
+        self.emit(event: "permission_changed", data: .object([
+            "permissions": currentValue,
+            "previous": previousValue
+        ]))
+    }
+
+    private func pollPermissions() {
+        let snapshot = Permissions.snapshot(request: false)
+        if snapshot.accessibility == .granted && !hotkeys.eventTapActive {
+            hotkeys.reinstallEventTap()
+        }
+        updatePermissions(snapshot, emit: true)
+    }
+
+    public func emit(event: String, data: JSONValue?) {
+        let message = EventMessage(event: event, data: data)
+        guard let line = try? ProtocolCodec.encodeEvent(message) else { return }
+        writeRaw(line)
+    }
+
+    private func writeResponse(_ response: Response) {
+        guard let line = try? ProtocolCodec.encodeResponse(response) else { return }
+        writeRaw(line)
+    }
+
+    private func writeRaw(_ line: String) {
+        let data = Data((line + "\n").utf8)
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        FileHandle.standardOutput.write(data)
+    }
+
+    public func shutdown() {
+        captureManager.stopAllStreams()
+        hotkeys.stop()
+        permissionTimer?.invalidate()
+        permissionTimer = nil
+        exit(0)
+    }
+}
