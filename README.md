@@ -15,6 +15,18 @@
 
 ## 快速开始
 ```bash
-uv sync
-uv run pytest
+uv sync && uv run pytest              # 182 tests
+uv run python scripts/demo.py         # 端到端 mock 流水线
+uv run python scripts/eval_demo.py    # 20 条回归任务（mock）
+uv run python scripts/realscreen_demo.py   # 真实屏幕采集 + 差分 + FIM
+uv run python scripts/permissions_check.py # macOS 权限自检
 ```
+
+## 当前状态
+- FIM：276K 参数，合成验证 change 1.000 / component 0.970 / intent 1.000；真实 1408×881 截屏 CPU ~18–20ms
+- 原生 daemon：`cd native && swift build`（ScreenCaptureKit / AX / CGEvent / 热键）
+- 菜单栏 App：`cd apps/macos && swift build`
+- 训练：`cd training && uv sync --extra dev && uv run pytest`（33 tests）
+- 评测：`uv run pytest evals/tests`（23 tests）
+- 真实 DeepSeek：`export DEEPSEEK_API_KEY=... && uv run python scripts/deepseek_smoke.py`
+- 权限：当前机器屏幕录制已授权；辅助功能/输入监控待手动授权（见 `docs/permissions.md`）
