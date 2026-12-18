@@ -72,6 +72,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
     <string>Thunder Agent 需要使用麦克风来接收语音指令（可选）。</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Thunder Agent 需要发送 Apple Events 来操控其他应用。</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Thunder Agent 需要使用语音识别来解析可选的语音指令。</string>
     <key>NSInputMonitoringUsageDescription</key>
     <string>Thunder Agent 需要输入监控权限来识别用户接管并暂停自动操作。</string>
 </dict>
@@ -80,7 +82,7 @@ PLIST
 
 printf 'APPL????' > "$APP_DIR/Contents/PkgInfo"
 
-echo "[build_dmg] 代码签名（identity: $SIGN_IDENTITY）..."
+echo "[build_dmg] 代码签名（identity: ${SIGN_IDENTITY}）..."
 if [ "$SIGN_IDENTITY" = "-" ]; then
     codesign --force --deep --sign - "$APP_DIR"
 else

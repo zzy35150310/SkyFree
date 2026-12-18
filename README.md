@@ -15,10 +15,13 @@
 
 ## 快速开始
 ```bash
-uv sync && uv run pytest              # 182 tests
+uv sync && uv run pytest              # 225 tests
 uv run python scripts/demo.py         # 端到端 mock 流水线
+uv run python scripts/real_task_demo.py    # 真实闭环任务（计算器 12*34=408）
 uv run python scripts/eval_demo.py    # 20 条回归任务（mock）
 uv run python scripts/realscreen_demo.py   # 真实屏幕采集 + 差分 + FIM
+uv run python scripts/overlay_demo.py      # 屏幕标注叠加层
+uv run python scripts/voice_demo.py        # 本地语音 TTS/ASR
 uv run python scripts/permissions_check.py # macOS 权限自检
 ```
 
@@ -29,4 +32,9 @@ uv run python scripts/permissions_check.py # macOS 权限自检
 - 训练：`cd training && uv sync --extra dev && uv run pytest`（33 tests）
 - 评测：`uv run pytest evals/tests`（23 tests）
 - 真实 DeepSeek：`export DEEPSEEK_API_KEY=... && uv run python scripts/deepseek_smoke.py`
-- 权限：当前机器屏幕录制已授权；辅助功能/输入监控待手动授权（见 `docs/permissions.md`）
+- 真实闭环：`uv run python scripts/real_task_demo.py` 实测 PASS（计算器 12*34=408，截屏 + AX 验收）；`--task textedit` 亦通过；fake daemon 单测 `uv run pytest services/agent/tests/test_real_loop.py`（9 tests）；详见 `docs/real-loop.md`
+- 权限：当前机器屏幕录制/辅助功能/输入监控/麦克风均已授权（见 `docs/permissions.md`）
+- 屏幕标注：`overlay_show` / `overlay_clear` 原生透明叠加层（框/箭头/标签/点），`docs/overlay.md`
+- 真实语音：`say` TTS（Tingting）+ `thunder-voice`（Speech framework 文件/麦克风 ASR），`docs/voice-real.md`
+- 菜单栏 App：已接通真实 daemon（ping/权限/演示任务/确认卡片占位），`--selftest` 通过，`docs/menubar.md`
+- 打包：`./scripts/build_dmg.sh` 生成 `dist/ThunderAgent-0.1.0.dmg`（adhoc 签名）

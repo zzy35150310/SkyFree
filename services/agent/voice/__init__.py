@@ -14,7 +14,7 @@ from .kws import (
     KWSResult,
     SherpaOnnxKWSAdapter,
 )
-from .pipeline import InputMode, VoicePipeline, VoiceState
+from .pipeline import InputMode, VoicePipeline, VoiceState, build_real_pipeline
 from .tts import (
     AVSpeechTTS,
     CosyVoiceTTS,
@@ -47,6 +47,7 @@ __all__ = [
     "InputMode",
     "VoicePipeline",
     "VoiceState",
+    "build_real_pipeline",
     "AVSpeechTTS",
     "CosyVoiceTTS",
     "FakeTTS",

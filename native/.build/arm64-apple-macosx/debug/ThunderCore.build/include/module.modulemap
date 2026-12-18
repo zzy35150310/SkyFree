@@ -1,3 +1,0 @@
-module ThunderCore {
-    header "/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/ThunderCore.build/include/ThunderCore-Swift.h"
-}

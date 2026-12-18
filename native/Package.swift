@@ -8,7 +8,8 @@ let package = Package(
     ],
     products: [
         .library(name: "ThunderCore", targets: ["ThunderCore"]),
-        .executable(name: "thunder-agentd", targets: ["thunder-agentd"])
+        .executable(name: "thunder-agentd", targets: ["thunder-agentd"]),
+        .executable(name: "thunder-voice", targets: ["thunder-voice"])
     ],
     targets: [
         .target(
@@ -25,6 +26,7 @@ let package = Package(
                 .linkedFramework("CoreVideo"),
                 .linkedFramework("ImageIO"),
                 .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("Speech"),
                 .linkedFramework("UniformTypeIdentifiers")
             ]
         ),
@@ -32,6 +34,20 @@ let package = Package(
             name: "thunder-agentd",
             dependencies: ["ThunderCore"],
             path: "Sources/thunder-agentd"
+        ),
+        .executableTarget(
+            name: "thunder-voice",
+            dependencies: ["ThunderCore"],
+            path: "Sources/thunder-voice",
+            exclude: ["Info.plist"],
+            linkerSettings: [
+                .unsafeFlags([
+                    "-Xlinker", "-sectcreate",
+                    "-Xlinker", "__TEXT",
+                    "-Xlinker", "__info_plist",
+                    "-Xlinker", "Sources/thunder-voice/Info.plist"
+                ])
+            ]
         ),
         .testTarget(
             name: "ThunderCoreTests",

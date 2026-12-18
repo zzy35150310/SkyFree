@@ -18,3 +18,11 @@ outputs/
 .env
 .env.*
 !.env.example
+.build/
+logs/
+evals/results/
+training/data/
+training/checkpoints/
+training/outputs/
+training/.venv/
+training/.pytest_cache/

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ThunderAgentCore
 
 struct MenuBarView: View {
     @EnvironmentObject private var state: AppState
@@ -7,19 +8,46 @@ struct MenuBarView: View {
 
     var body: some View {
         Text("Thunder Agent · \(state.status.title)")
+        Text("Daemon: \(state.connectionState.label)")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+        Divider()
+
+        Button("运行演示任务（12 × 34）") {
+            state.runDemoTask()
+            openWindow(id: "logs")
+        }
+        Button("运行脚本任务（56 × 78）") {
+            state.runScriptTask()
+            openWindow(id: "logs")
+        }
+
+        Divider()
+
+        Button("刷新权限") {
+            state.refreshPermissions()
+        }
+        ForEach(PermissionKind.allCases) { kind in
+            Text("\(kind.title): \((state.permissionStatuses[kind] ?? .unknown).label)")
+                .font(.caption)
+        }
 
         Divider()
 
         Button(state.status == .paused ? "继续" : "暂停") {
             state.togglePause()
         }
+        Button("全局急停") {
+            state.hardStop()
+        }
+
+        Divider()
 
         Button("模拟敏感动作") {
             state.simulateConfirm()
             openWindow(id: "confirm")
         }
-
-        Divider()
 
         Button("确认卡片") {
             openWindow(id: "confirm")
@@ -31,6 +59,10 @@ struct MenuBarView: View {
 
         Button("权限引导") {
             openWindow(id: "permissions")
+        }
+
+        Button("日志") {
+            openWindow(id: "logs")
         }
 
         if let message = state.lastMessage {
@@ -53,7 +85,7 @@ struct PermissionGuideView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("权限引导")
                 .font(.title2.bold())
-            Text("Thunder Agent 需要以下系统权限才能操控桌面。授权后如状态未刷新，请重启 App。")
+            Text("Thunder Agent 通过 thunder-agentd 查询系统权限。授权后如状态未刷新，请点击刷新。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
@@ -81,14 +113,14 @@ private struct PermissionRow: View {
     let kind: PermissionKind
 
     private var status: PermissionStatus {
-        state.permissionStatuses[kind] ?? .notDetermined
+        state.permissionStatuses[kind] ?? .unknown
     }
 
     private var statusColor: Color {
         switch status {
         case .granted: return .green
-        case .denied: return .orange
-        case .notDetermined: return .secondary
+        case .denied, .restricted: return .orange
+        case .notDetermined, .unknown: return .secondary
         }
     }
 
@@ -224,14 +256,9 @@ struct CostHUDView: View {
                     .font(.title3.monospacedDigit().bold())
             }
 
-            HStack {
-                Button("模拟一步") {
-                    state.simulateStep()
-                }
-                Button("重置") {
-                    state.resetCost()
-                }
-            }
+            Text("占位：步数 / token / 费用统计待接入真实运行时。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .padding(24)
         .frame(width: 360)
@@ -245,5 +272,53 @@ struct CostHUDView: View {
             Text(value)
                 .font(.body.monospacedDigit())
         }
+    }
+}
+
+struct LogsView: View {
+    @EnvironmentObject private var state: AppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("任务日志 / 结果")
+                    .font(.title2.bold())
+                Spacer()
+                Text(state.connectionState.label)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let result = state.lastResult {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("最近结果")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(result)
+                        .font(.system(.callout, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(Color(nsColor: .textBackgroundColor))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+            }
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(state.logLines.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            .padding(10)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .padding(24)
+        .frame(width: 640, height: 460)
     }
 }

@@ -7,12 +7,23 @@ let package = Package(
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "ThunderAgentMenuBar", targets: ["ThunderAgentMenuBar"])
+        .executable(name: "ThunderAgentMenuBar", targets: ["ThunderAgentMenuBar"]),
+        .library(name: "ThunderAgentCore", targets: ["ThunderAgentCore"])
     ],
     targets: [
+        .target(
+            name: "ThunderAgentCore",
+            path: "Sources/ThunderAgentCore"
+        ),
         .executableTarget(
             name: "ThunderAgentMenuBar",
+            dependencies: ["ThunderAgentCore"],
             path: "Sources/ThunderAgentMenuBar"
+        ),
+        .testTarget(
+            name: "ThunderAgentCoreTests",
+            dependencies: ["ThunderAgentCore"],
+            path: "Tests/ThunderAgentCoreTests"
         )
     ],
     swiftLanguageVersions: [.v5]

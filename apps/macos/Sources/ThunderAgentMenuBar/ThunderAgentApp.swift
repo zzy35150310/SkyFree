@@ -1,8 +1,14 @@
 import SwiftUI
+import ThunderAgentCore
 
 @main
 struct ThunderAgentMenuBarApp: App {
-    @StateObject private var state = AppState()
+    @StateObject private var state: AppState
+
+    init() {
+        HeadlessSelfTest.runIfRequested()
+        _state = StateObject(wrappedValue: AppState())
+    }
 
     var body: some Scene {
         MenuBarExtra {
@@ -25,6 +31,11 @@ struct ThunderAgentMenuBarApp: App {
 
         Window("成本 HUD", id: "cost") {
             CostHUDView()
+                .environmentObject(state)
+        }
+
+        Window("日志", id: "logs") {
+            LogsView()
                 .environmentObject(state)
         }
     }

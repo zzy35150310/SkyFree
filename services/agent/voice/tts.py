@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import re
 import shutil
+import subprocess
 from typing import AsyncIterator, Sequence
 
 _SENTENCE_END = re.compile(r"[。！？!?；;\n]+|\.(?=\s|$)")
@@ -102,31 +103,143 @@ class FakeTTS(TTSAdapter):
 
 
 class AVSpeechTTS(TTSAdapter):
-    """macOS AVSpeechSynthesizer via the optional ``say`` CLI (subprocess).
+    """Real macOS local TTS backed by the system ``say`` CLI (AVSpeechSynthesizer).
 
-    Real AVSpeechSynthesizer binding would use PyObjC; this skeleton shells out
-    to ``say`` when available and falls back with a clear error otherwise.
+    - Chinese by default: prefers the system ``Tingting`` (zh_CN) voice when
+      present, or pass ``voice=...`` explicitly.
+    - Streaming by sentence: each call to ``stream`` splits its input with
+      ``split_sentences`` and speaks sequentially, yielding after each chunk so
+      the pipeline can cancel (barge-in) between sentences.
+    - Offline, no network, no extra Python dependencies.
+    - Optional ``output_path`` writes synthesized audio (WAVE/AIFF) instead of
+      playing through the speakers, useful for demos/tests.
     """
 
-    def __init__(self, voice: str | None = None, rate: int | None = None) -> None:
+    _voices_cache: list[str] | None = None
+
+    def __init__(
+        self,
+        voice: str | None = None,
+        rate: int | None = None,
+        *,
+        output_path: str | None = None,
+        auto_voice: bool = True,
+        prefer_voice: str = "Tingting",
+    ) -> None:
         self.voice = voice
         self.rate = rate
+        self.output_path = output_path
+        self.auto_voice = auto_voice
+        self.prefer_voice = prefer_voice
+        self.spoken: list[str] = []
 
     def available(self) -> bool:
         return shutil.which("say") is not None
 
-    async def stream(self, text: str) -> AsyncIterator[bytes]:
-        if not self.available():
-            raise RuntimeError("AVSpeechTTS requires macOS `say` or PyObjC AVFoundation")
-        cmd = ["say"]
+    @classmethod
+    def available_voices(cls, refresh: bool = False) -> list[str]:
+        if cls._voices_cache is not None and not refresh:
+            return cls._voices_cache
+        if shutil.which("say") is None:
+            cls._voices_cache = []
+            return cls._voices_cache
+        try:
+            out = subprocess.run(
+                ["say", "-v", "?"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        voices: list[str] = []
+        for line in out.splitlines():
+            parts = line.split()
+            if parts:
+                voices.append(parts[0])
+        cls._voices_cache = voices
+        return voices
+
+    def resolve_voice(self) -> str | None:
         if self.voice:
-            cmd += ["-v", self.voice]
+            return self.voice
+        if not self.auto_voice:
+            return None
+        if self.prefer_voice in self.available_voices():
+            return self.prefer_voice
+        return None
+
+    def _base_cmd(self) -> list[str]:
+        cmd = ["say"]
+        voice = self.resolve_voice()
+        if voice:
+            cmd += ["-v", voice]
         if self.rate:
             cmd += ["-r", str(self.rate)]
-        cmd.append(text)
-        proc = await asyncio.create_subprocess_exec(*cmd)
-        await proc.wait()
-        yield b""
+        return cmd
+
+    async def stream(self, text: str) -> AsyncIterator[bytes]:
+        if not self.available():
+            raise RuntimeError(
+                "AVSpeechTTS requires macOS `say` (AVSpeechSynthesizer); not found in PATH"
+            )
+        sentences = split_sentences(text) or ([text.strip()] if text.strip() else [])
+        if not sentences:
+            return
+        base = self._base_cmd()
+        for sentence in sentences:
+            cmd = list(base)
+            if self.output_path:
+                cmd += [
+                    "-o",
+                    self.output_path,
+                    "--file-format=WAVE",
+                    "--data-format=LEI16@22050",
+                ]
+            cmd.append(sentence)
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            self.spoken.append(sentence)
+            try:
+                _, stderr = await proc.communicate()
+            except asyncio.CancelledError:
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
+                raise
+            if proc.returncode != 0:
+                detail = (stderr or b"").decode("utf-8", "replace").strip()
+                raise RuntimeError(
+                    f"say failed (exit {proc.returncode}): {detail or 'unknown error'}"
+                )
+            yield b""
+
+    async def speak(self, text: str) -> None:
+        """Speak all sentences and drain the stream."""
+        async for _ in self.stream(text):
+            pass
+
+    def synthesize_to_file(self, text: str, path: str) -> str:
+        """Synchronously synthesize ``text`` to a WAVE file via ``say -o``."""
+        if not self.available():
+            raise RuntimeError("AVSpeechTTS requires macOS `say`")
+        cmd = self._base_cmd() + [
+            "-o",
+            path,
+            "--file-format=WAVE",
+            "--data-format=LEI16@16000",
+            text,
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"say failed (exit {proc.returncode}): {proc.stderr.strip() or 'unknown error'}"
+            )
+        return path
 
 
 class CosyVoiceTTS(TTSAdapter):

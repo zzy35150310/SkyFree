@@ -10,9 +10,9 @@ import inspect
 from enum import Enum
 from typing import Any, Awaitable, Callable, Sequence
 
-from .asr import ASRAdapter, FakeASR
+from .asr import ASRAdapter, AppleSpeechASR, FakeASR
 from .kws import KeywordMatcher, KWSResult
-from .tts import FakeTTS, TTSAdapter, split_sentences
+from .tts import AVSpeechTTS, FakeTTS, TTSAdapter, split_sentences
 from .vad import EnergyVAD, VADAdapter, VADConfig, VADEvent
 
 CommandCallback = Callable[[str], str | None | Awaitable[str | None]]
@@ -246,3 +246,37 @@ class VoicePipeline:
     @property
     def is_busy(self) -> bool:
         return self._command_task is not None and not self._command_task.done()
+
+
+def build_real_pipeline(
+    on_command: CommandCallback,
+    on_interrupt: InterruptCallback | None = None,
+    *,
+    asr: ASRAdapter | None = None,
+    tts: TTSAdapter | None = None,
+    fallback_to_fake: bool = True,
+    locale: str = "zh-CN",
+    **kwargs: Any,
+) -> VoicePipeline:
+    """Build a :class:`VoicePipeline` wired to real local ASR/TTS adapters.
+
+    - TTS: :class:`AVSpeechTTS` (macOS ``say``, prefers zh_CN ``Tingting``).
+    - ASR: :class:`AppleSpeechASR` (``thunder-voice`` Swift helper).
+    - Explicitly injected ``asr``/``tts`` adapters always win (tests can inject
+      fakes). When ``fallback_to_fake`` is true and a backend is unavailable
+      (e.g. helper not built yet), falls back to ``FakeASR``/``FakeTTS`` so the
+      pipeline can still be driven with text input / PTT.
+    """
+    if asr is None:
+        candidate = AppleSpeechASR(locale=locale)
+        if candidate.available() or not fallback_to_fake:
+            asr = candidate
+        else:
+            asr = FakeASR()
+    if tts is None:
+        candidate_tts = AVSpeechTTS()
+        if candidate_tts.available() or not fallback_to_fake:
+            tts = candidate_tts
+        else:
+            tts = FakeTTS()
+    return VoicePipeline(on_command, on_interrupt, asr=asr, tts=tts, **kwargs)

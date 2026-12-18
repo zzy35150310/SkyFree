@@ -2,7 +2,9 @@ import AppKit
 import ApplicationServices
 import AVFoundation
 import CoreGraphics
+import ThunderAgentCore
 
+/// Local TCC fallback used before the daemon connection is ready.
 enum PermissionService {
     static func status(for kind: PermissionKind) -> PermissionStatus {
         switch kind {
@@ -16,6 +18,8 @@ enum PermissionService {
                 return .granted
             case .notDetermined:
                 return .notDetermined
+            case .restricted:
+                return .restricted
             default:
                 return .denied
             }

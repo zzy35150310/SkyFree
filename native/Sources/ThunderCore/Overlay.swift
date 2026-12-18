@@ -1,0 +1,512 @@
+import AppKit
+import Foundation
+
+public enum OverlayKind: String, Codable, Sendable {
+    case box
+    case arrow
+    case label
+    case dot
+}
+
+public enum OverlayError: Error, LocalizedError, Equatable, Sendable {
+    case invalidAnnotation(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidAnnotation(let message):
+            return message
+        }
+    }
+}
+
+/// A single screen annotation. Coordinates use the global top-left origin
+/// (same convention as CGEvent), across all displays.
+public struct OverlayAnnotation: Codable, Equatable, Sendable {
+    public var kind: OverlayKind
+    public var x: Double?
+    public var y: Double?
+    public var width: Double?
+    public var height: Double?
+    public var fromX: Double?
+    public var fromY: Double?
+    public var toX: Double?
+    public var toY: Double?
+    public var radius: Double?
+    public var text: String?
+    public var label: String?
+    public var color: String?
+    public var fontSize: Double?
+    public var lineWidth: Double?
+    public var screen: Int?
+
+    public init(
+        kind: OverlayKind,
+        x: Double? = nil,
+        y: Double? = nil,
+        width: Double? = nil,
+        height: Double? = nil,
+        fromX: Double? = nil,
+        fromY: Double? = nil,
+        toX: Double? = nil,
+        toY: Double? = nil,
+        radius: Double? = nil,
+        text: String? = nil,
+        label: String? = nil,
+        color: String? = nil,
+        fontSize: Double? = nil,
+        lineWidth: Double? = nil,
+        screen: Int? = nil
+    ) {
+        self.kind = kind
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.fromX = fromX
+        self.fromY = fromY
+        self.toX = toX
+        self.toY = toY
+        self.radius = radius
+        self.text = text
+        self.label = label
+        self.color = color
+        self.fontSize = fontSize
+        self.lineWidth = lineWidth
+        self.screen = screen
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let value = try container.decode(JSONValue.self)
+        self = try OverlayAnnotation.parse(value)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(toJSON())
+    }
+
+    public func toJSON() -> JSONValue {
+        var object: [String: JSONValue] = ["kind": .string(kind.rawValue)]
+        if let x { object["x"] = .number(x) }
+        if let y { object["y"] = .number(y) }
+        if let width { object["width"] = .number(width) }
+        if let height { object["height"] = .number(height) }
+        if let fromX { object["from_x"] = .number(fromX) }
+        if let fromY { object["from_y"] = .number(fromY) }
+        if let toX { object["to_x"] = .number(toX) }
+        if let toY { object["to_y"] = .number(toY) }
+        if let radius { object["radius"] = .number(radius) }
+        if let text { object["text"] = .string(text) }
+        if let label { object["label"] = .string(label) }
+        if let color { object["color"] = .string(color) }
+        if let fontSize { object["font_size"] = .number(fontSize) }
+        if let lineWidth { object["line_width"] = .number(lineWidth) }
+        if let screen { object["screen"] = .number(Double(screen)) }
+        return .object(object)
+    }
+
+    public static func parse(_ value: JSONValue) throws -> OverlayAnnotation {
+        guard let object = value.objectValue else {
+            throw OverlayError.invalidAnnotation("annotation must be an object")
+        }
+        guard let rawKind = object["kind"]?.stringValue?.lowercased(),
+              let kind = OverlayKind(rawValue: rawKind) else {
+            throw OverlayError.invalidAnnotation("annotation 'kind' must be one of box, arrow, label, dot")
+        }
+
+        func number(_ keys: String...) throws -> Double? {
+            for key in keys {
+                guard let candidate = object[key], !candidate.isNull else { continue }
+                guard let value = candidate.doubleValue, value.isFinite else {
+                    throw OverlayError.invalidAnnotation("annotation '\(key)' must be a finite number")
+                }
+                return value
+            }
+            return nil
+        }
+        func requiredNumber(_ keys: String...) throws -> Double {
+            for key in keys {
+                guard let candidate = object[key], !candidate.isNull else { continue }
+                guard let value = candidate.doubleValue, value.isFinite else {
+                    throw OverlayError.invalidAnnotation("annotation '\(key)' must be a finite number")
+                }
+                return value
+            }
+            throw OverlayError.invalidAnnotation("\(kind.rawValue) annotation requires '\(keys[0])'")
+        }
+        func positiveOptional(_ value: Double?, _ name: String) throws -> Double? {
+            guard let value else { return nil }
+            guard value > 0 else {
+                throw OverlayError.invalidAnnotation("annotation '\(name)' must be > 0")
+            }
+            return value
+        }
+
+        let color = object["color"]?.stringValue
+        let fontSize = try positiveOptional(try number("font_size", "fontSize"), "font_size")
+        let lineWidth = try positiveOptional(try number("line_width", "lineWidth"), "line_width")
+        var screen: Int?
+        if let rawScreen = object["screen"], !rawScreen.isNull {
+            guard let intValue = rawScreen.intValue, intValue >= 0 else {
+                throw OverlayError.invalidAnnotation("annotation 'screen' must be a non-negative integer")
+            }
+            screen = intValue
+        }
+
+        switch kind {
+        case .box:
+            let x = try requiredNumber("x")
+            let y = try requiredNumber("y")
+            let width = try requiredNumber("width", "w")
+            let height = try requiredNumber("height", "h")
+            guard width > 0, height > 0 else {
+                throw OverlayError.invalidAnnotation("box annotation requires width > 0 and height > 0")
+            }
+            return OverlayAnnotation(
+                kind: .box, x: x, y: y, width: width, height: height,
+                label: object["label"]?.stringValue,
+                color: color, fontSize: fontSize, lineWidth: lineWidth, screen: screen
+            )
+
+        case .arrow:
+            let fromX = try requiredNumber("from_x", "fromX")
+            let fromY = try requiredNumber("from_y", "fromY")
+            let toX = try requiredNumber("to_x", "toX")
+            let toY = try requiredNumber("to_y", "toY")
+            return OverlayAnnotation(
+                kind: .arrow, fromX: fromX, fromY: fromY, toX: toX, toY: toY,
+                color: color, lineWidth: lineWidth, screen: screen
+            )
+
+        case .label:
+            let x = try requiredNumber("x")
+            let y = try requiredNumber("y")
+            let text = object["text"]?.stringValue ?? object["label"]?.stringValue ?? ""
+            guard !text.isEmpty else {
+                throw OverlayError.invalidAnnotation("label annotation requires non-empty 'text'")
+            }
+            return OverlayAnnotation(
+                kind: .label, x: x, y: y, text: text,
+                color: color, fontSize: fontSize, screen: screen
+            )
+
+        case .dot:
+            let x = try requiredNumber("x")
+            let y = try requiredNumber("y")
+            let radius = try positiveOptional(try number("radius"), "radius")
+            return OverlayAnnotation(
+                kind: .dot, x: x, y: y, radius: radius,
+                label: object["label"]?.stringValue ?? object["text"]?.stringValue,
+                color: color, lineWidth: lineWidth, screen: screen
+            )
+        }
+    }
+
+    public static func parseList(_ value: JSONValue) throws -> [OverlayAnnotation] {
+        guard let array = value.arrayValue else {
+            throw OverlayError.invalidAnnotation("'annotations' must be an array")
+        }
+        return try array.map { try parse($0) }
+    }
+}
+
+public enum OverlayGeometry {
+    /// Converts a global top-left point (CGEvent convention) to an AppKit
+    /// point in the given screen's frame.
+    public static func appKitPoint(
+        globalX: Double,
+        globalY: Double,
+        primaryHeight: CGFloat,
+        screenFrame: CGRect
+    ) -> CGPoint {
+        CGPoint(
+            x: CGFloat(globalX) - screenFrame.minX,
+            y: (primaryHeight - CGFloat(globalY)) - screenFrame.minY
+        )
+    }
+}
+
+public enum OverlayColor {
+    public static func parse(_ raw: String?, default fallback: NSColor = NSColor(srgbRed: 1.0, green: 0.27, blue: 0.23, alpha: 1.0)) -> NSColor {
+        guard let raw else { return fallback }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch trimmed {
+        case "red": return NSColor(srgbRed: 1.0, green: 0.27, blue: 0.23, alpha: 1.0)
+        case "orange": return NSColor(srgbRed: 1.0, green: 0.58, blue: 0.0, alpha: 1.0)
+        case "yellow": return NSColor(srgbRed: 1.0, green: 0.84, blue: 0.0, alpha: 1.0)
+        case "green": return NSColor(srgbRed: 0.2, green: 0.78, blue: 0.35, alpha: 1.0)
+        case "blue": return NSColor(srgbRed: 0.0, green: 0.48, blue: 1.0, alpha: 1.0)
+        case "cyan": return NSColor(srgbRed: 0.0, green: 0.8, blue: 0.9, alpha: 1.0)
+        case "magenta": return NSColor(srgbRed: 1.0, green: 0.18, blue: 0.33, alpha: 1.0)
+        case "white": return .white
+        case "black": return .black
+        default:
+            break
+        }
+        let hex = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
+        guard let rgba = parseHex(hex) else { return fallback }
+        return rgba
+    }
+
+    private static func parseHex(_ hex: String) -> NSColor? {
+        var digits = hex
+        if digits.count == 3 {
+            digits = digits.map { "\($0)\($0)" }.joined()
+        }
+        if digits.count == 6 { digits += "ff" }
+        guard digits.count == 8, let value = UInt64(digits, radix: 16) else { return nil }
+        let r = CGFloat((value >> 24) & 0xFF) / 255.0
+        let g = CGFloat((value >> 16) & 0xFF) / 255.0
+        let b = CGFloat((value >> 8) & 0xFF) / 255.0
+        let a = CGFloat(value & 0xFF) / 255.0
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: a)
+    }
+}
+
+private final class OverlayPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+private final class OverlayView: NSView {
+    var annotations: [OverlayAnnotation] = []
+    var primaryHeight: CGFloat = 0
+    var screenFrame: CGRect = .zero
+
+    override var isOpaque: Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.clear(bounds)
+        for annotation in annotations {
+            draw(annotation, in: context)
+        }
+    }
+
+    private func point(_ x: Double, _ y: Double) -> CGPoint {
+        OverlayGeometry.appKitPoint(
+            globalX: x, globalY: y,
+            primaryHeight: primaryHeight, screenFrame: screenFrame
+        )
+    }
+
+    private func draw(_ annotation: OverlayAnnotation, in context: CGContext) {
+        let color = OverlayColor.parse(annotation.color)
+        let lineWidth = CGFloat(annotation.lineWidth ?? 4.0)
+
+        switch annotation.kind {
+        case .box:
+            guard let x = annotation.x, let y = annotation.y,
+                  let w = annotation.width, let h = annotation.height else { return }
+            let p1 = point(x, y)
+            let p2 = point(x + w, y + h)
+            let rect = CGRect(x: min(p1.x, p2.x), y: min(p1.y, p2.y), width: abs(p1.x - p2.x), height: abs(p1.y - p2.y))
+            let path = CGPath(roundedRect: rect, cornerWidth: 8, cornerHeight: 8, transform: nil)
+            context.saveGState()
+            context.setShadow(offset: .zero, blur: 8, color: NSColor.black.withAlphaComponent(0.35).cgColor)
+            context.setFillColor(color.withAlphaComponent(0.14).cgColor)
+            context.addPath(path)
+            context.fillPath()
+            context.restoreGState()
+            context.setStrokeColor(color.withAlphaComponent(0.95).cgColor)
+            context.setLineWidth(lineWidth)
+            context.addPath(path)
+            context.strokePath()
+            if let label = annotation.label, !label.isEmpty {
+                let origin = CGPoint(x: rect.minX + 8, y: rect.maxY + 8)
+                drawText(label, at: origin, color: color, fontSize: annotation.fontSize ?? 15, topAnchored: false)
+            }
+
+        case .arrow:
+            guard let fx = annotation.fromX, let fy = annotation.fromY,
+                  let tx = annotation.toX, let ty = annotation.toY else { return }
+            let start = point(fx, fy)
+            let end = point(tx, ty)
+            let dx = end.x - start.x
+            let dy = end.y - start.y
+            let length = max(hypot(dx, dy), 0.001)
+            let angle = atan2(dy, dx)
+            let headLength = max(lineWidth * 4.5, 14)
+            let headAngle = CGFloat.pi / 7
+
+            let shaftEnd = CGPoint(
+                x: end.x - cos(angle) * headLength * 0.85,
+                y: end.y - sin(angle) * headLength * 0.85
+            )
+            context.saveGState()
+            context.setShadow(offset: .zero, blur: 6, color: NSColor.black.withAlphaComponent(0.4).cgColor)
+            context.setStrokeColor(color.cgColor)
+            context.setLineWidth(lineWidth)
+            context.setLineCap(.round)
+            context.move(to: start)
+            context.addLine(to: shaftEnd)
+            context.strokePath()
+            context.restoreGState()
+
+            let headPath = CGMutablePath()
+            headPath.move(to: end)
+            headPath.addLine(to: CGPoint(
+                x: end.x - cos(angle - headAngle) * headLength,
+                y: end.y - sin(angle - headAngle) * headLength
+            ))
+            headPath.addLine(to: CGPoint(
+                x: end.x - cos(angle + headAngle) * headLength,
+                y: end.y - sin(angle + headAngle) * headLength
+            ))
+            headPath.closeSubpath()
+            context.setFillColor(color.cgColor)
+            context.addPath(headPath)
+            context.fillPath()
+            _ = length
+
+        case .label:
+            guard let x = annotation.x, let y = annotation.y, let text = annotation.text else { return }
+            let origin = point(x, y)
+            drawLabel(text, topLeft: origin, color: color, fontSize: annotation.fontSize ?? 16)
+
+        case .dot:
+            guard let x = annotation.x, let y = annotation.y else { return }
+            let center = point(x, y)
+            let radius = CGFloat(annotation.radius ?? 8)
+            context.setFillColor(color.withAlphaComponent(0.25).cgColor)
+            context.fillEllipse(in: CGRect(x: center.x - radius * 2, y: center.y - radius * 2, width: radius * 4, height: radius * 4))
+            context.setFillColor(color.cgColor)
+            context.fillEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+            context.setStrokeColor(NSColor.white.withAlphaComponent(0.9).cgColor)
+            context.setLineWidth(max(lineWidth * 0.5, 1.5))
+            context.strokeEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+            if let label = annotation.label, !label.isEmpty {
+                drawText(label, at: CGPoint(x: center.x + radius + 8, y: center.y + 8), color: color, fontSize: annotation.fontSize ?? 14, topAnchored: true)
+            }
+        }
+    }
+
+    private func drawLabel(_ text: String, topLeft: CGPoint, color: NSColor, fontSize: Double) {
+        let font = NSFont.systemFont(ofSize: CGFloat(fontSize), weight: .semibold)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor.white
+        ]
+        let attributed = NSAttributedString(string: text, attributes: attributes)
+        let textSize = attributed.size()
+        let padding = CGSize(width: 10, height: 7)
+        let rect = CGRect(
+            x: topLeft.x,
+            y: topLeft.y - textSize.height - padding.height * 2,
+            width: textSize.width + padding.width * 2,
+            height: textSize.height + padding.height * 2
+        )
+        let path = CGPath(roundedRect: rect, cornerWidth: 6, cornerHeight: 6, transform: nil)
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.setFillColor(NSColor.black.withAlphaComponent(0.78).cgColor)
+        context.addPath(path)
+        context.fillPath()
+        context.setStrokeColor(color.withAlphaComponent(0.95).cgColor)
+        context.setLineWidth(1.5)
+        context.addPath(path)
+        context.strokePath()
+        attributed.draw(at: CGPoint(x: rect.minX + padding.width, y: rect.minY + padding.height))
+    }
+
+    private func drawText(_ text: String, at origin: CGPoint, color: NSColor, fontSize: Double, topAnchored: Bool) {
+        let font = NSFont.systemFont(ofSize: CGFloat(fontSize), weight: .semibold)
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.7)
+        shadow.shadowBlurRadius = 4
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: color,
+            .shadow: shadow
+        ]
+        let attributed = NSAttributedString(string: text, attributes: attributes)
+        let size = attributed.size()
+        let drawOrigin = topAnchored ? origin : CGPoint(x: origin.x, y: origin.y - size.height)
+        attributed.draw(at: drawOrigin)
+    }
+}
+
+/// Transparent, click-through annotation overlay. All methods must be called
+/// on the main thread.
+public final class OverlayManager: @unchecked Sendable {
+    private var panels: [NSPanel] = []
+    private var dismissWorkItem: DispatchWorkItem?
+    private var configured = false
+
+    public init() {}
+
+    public func show(annotations: [OverlayAnnotation], durationMs: Int? = nil) {
+        assert(Thread.isMainThread, "OverlayManager.show must be called on the main thread")
+        clear()
+        guard !annotations.isEmpty else { return }
+
+        configureAppIfNeeded()
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return }
+        let primary = screens.first(where: { $0.frame.origin == .zero }) ?? screens[0]
+        let primaryHeight = primary.frame.height
+
+        for (index, screen) in screens.enumerated() {
+            let screenAnnotations = annotations.filter { annotation in
+                guard let target = annotation.screen else { return true }
+                return target == index
+            }
+            guard !screenAnnotations.isEmpty else { continue }
+
+            let frame = screen.frame
+            let panel = OverlayPanel(
+                contentRect: frame,
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = false
+            panel.ignoresMouseEvents = true
+            panel.hidesOnDeactivate = false
+            panel.isMovable = false
+            panel.isReleasedWhenClosed = false
+            panel.animationBehavior = .none
+            panel.level = .screenSaver
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+
+            let view = OverlayView(frame: CGRect(origin: .zero, size: frame.size))
+            view.annotations = screenAnnotations
+            view.primaryHeight = primaryHeight
+            view.screenFrame = frame
+            panel.contentView = view
+            panel.setFrame(frame, display: true)
+            panel.orderFrontRegardless()
+
+            panels.append(panel)
+        }
+
+        if let durationMs {
+            let workItem = DispatchWorkItem { [weak self] in
+                self?.clear()
+            }
+            dismissWorkItem = workItem
+            let delay = DispatchTime.now() + .milliseconds(max(0, durationMs))
+            DispatchQueue.main.asyncAfter(deadline: delay, execute: workItem)
+        }
+    }
+
+    public func clear() {
+        assert(Thread.isMainThread, "OverlayManager.clear must be called on the main thread")
+        dismissWorkItem?.cancel()
+        dismissWorkItem = nil
+        for panel in panels {
+            panel.orderOut(nil)
+            panel.close()
+        }
+        panels.removeAll()
+    }
+
+    private func configureAppIfNeeded() {
+        guard !configured else { return }
+        configured = true
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+    }
+}

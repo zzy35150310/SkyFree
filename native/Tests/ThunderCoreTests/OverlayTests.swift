@@ -1,0 +1,134 @@
+import XCTest
+@testable import ThunderCore
+
+final class OverlayTests: XCTestCase {
+    func testParseBoxWithAliases() throws {
+        let value: JSONValue = .object([
+            "kind": .string("box"),
+            "x": .number(10),
+            "y": .number(20),
+            "w": .number(120),
+            "h": .number(80),
+            "label": .string("Click here")
+        ])
+        let annotation = try OverlayAnnotation.parse(value)
+        XCTAssertEqual(annotation.kind, .box)
+        XCTAssertEqual(annotation.x, 10)
+        XCTAssertEqual(annotation.y, 20)
+        XCTAssertEqual(annotation.width, 120)
+        XCTAssertEqual(annotation.height, 80)
+        XCTAssertEqual(annotation.label, "Click here")
+    }
+
+    func testParseArrowLabelDot() throws {
+        let arrow = try OverlayAnnotation.parse(.object([
+            "kind": .string("arrow"),
+            "from_x": .number(1),
+            "from_y": .number(2),
+            "to_x": .number(3),
+            "to_y": .number(4)
+        ]))
+        XCTAssertEqual(arrow.kind, .arrow)
+        XCTAssertEqual(arrow.fromX, 1)
+        XCTAssertEqual(arrow.toY, 4)
+
+        let label = try OverlayAnnotation.parse(.object([
+            "kind": .string("label"),
+            "x": .number(5),
+            "y": .number(6),
+            "text": .string("Hello")
+        ]))
+        XCTAssertEqual(label.kind, .label)
+        XCTAssertEqual(label.text, "Hello")
+
+        let dot = try OverlayAnnotation.parse(.object([
+            "kind": .string("dot"),
+            "x": .number(7),
+            "y": .number(8),
+            "radius": .number(12)
+        ]))
+        XCTAssertEqual(dot.kind, .dot)
+        XCTAssertEqual(dot.radius, 12)
+    }
+
+    func testParseRejectsInvalidAnnotations() {
+        XCTAssertThrowsError(try OverlayAnnotation.parse(.object(["kind": .string("circle")]))) { error in
+            XCTAssertEqual((error as? OverlayError), .invalidAnnotation("annotation 'kind' must be one of box, arrow, label, dot"))
+        }
+        XCTAssertThrowsError(try OverlayAnnotation.parse(.object([
+            "kind": .string("box"), "x": .number(0), "y": .number(0), "width": .number(0), "height": .number(10)
+        ])))
+        XCTAssertThrowsError(try OverlayAnnotation.parse(.object([
+            "kind": .string("label"), "x": .number(0), "y": .number(0)
+        ])))
+        XCTAssertThrowsError(try OverlayAnnotation.parse(.object([
+            "kind": .string("arrow"), "from_x": .number(0), "from_y": .number(0), "to_x": .number(1)
+        ])))
+        XCTAssertThrowsError(try OverlayAnnotation.parse(.object([
+            "kind": .string("dot"), "x": .number(0), "y": .number(0), "radius": .number(-1)
+        ])))
+    }
+
+    func testParseListRequiresArray() {
+        XCTAssertThrowsError(try OverlayAnnotation.parseList(.object([:])))
+        let list = try? OverlayAnnotation.parseList(.array([
+            .object(["kind": .string("dot"), "x": .number(1), "y": .number(2)])
+        ]))
+        XCTAssertEqual(list?.count, 1)
+    }
+
+    func testAnnotationCodableRoundTrip() throws {
+        let annotations: [OverlayAnnotation] = [
+            OverlayAnnotation(kind: .box, x: 10, y: 20, width: 100, height: 50, label: "box", color: "#00FF00", screen: 1),
+            OverlayAnnotation(kind: .arrow, fromX: 0, fromY: 0, toX: 50, toY: 60, lineWidth: 3),
+            OverlayAnnotation(kind: .label, x: 5, y: 6, text: "hi", fontSize: 18),
+            OverlayAnnotation(kind: .dot, x: 7, y: 8, radius: 4, label: "dot")
+        ]
+        let data = try JSONEncoder().encode(annotations)
+        let decoded = try JSONDecoder().decode([OverlayAnnotation].self, from: data)
+        XCTAssertEqual(decoded, annotations)
+
+        let json = try JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+        XCTAssertEqual(json?[0]["from_x"] == nil, true)
+        XCTAssertEqual(json?[1]["from_x"] as? Double, 0)
+        XCTAssertEqual(json?[0]["screen"] as? Int, 1)
+    }
+
+    func testDecodeFromProtocolJSON() throws {
+        let line = #"{"id":"o1","type":"overlay_show","params":{"annotations":[{"kind":"box","x":1,"y":2,"width":3,"height":4},{"kind":"arrow","fromX":0,"fromY":0,"toX":5,"toY":5}],"duration_ms":3000}}"#
+        let request = try ProtocolCodec.decodeRequest(line: line)
+        let annotations = try OverlayAnnotation.parseList(request.params?["annotations"] ?? .null)
+        XCTAssertEqual(annotations.count, 2)
+        XCTAssertEqual(annotations[1].toX, 5)
+        XCTAssertEqual(request.params?["duration_ms"]?.intValue, 3000)
+    }
+
+    func testGeometryFlipsTopLeftToAppKit() {
+        let primaryHeight: CGFloat = 1000
+        let screenFrame = CGRect(x: 0, y: 0, width: 1440, height: 1000)
+        let point = OverlayGeometry.appKitPoint(
+            globalX: 100, globalY: 200,
+            primaryHeight: primaryHeight, screenFrame: screenFrame
+        )
+        XCTAssertEqual(point.x, 100)
+        XCTAssertEqual(point.y, 800)
+
+        let secondary = CGRect(x: -1280, y: 0, width: 1280, height: 1000)
+        let secondaryPoint = OverlayGeometry.appKitPoint(
+            globalX: -1200, globalY: 100,
+            primaryHeight: primaryHeight, screenFrame: secondary
+        )
+        XCTAssertEqual(secondaryPoint.x, 80)
+        XCTAssertEqual(secondaryPoint.y, 900)
+    }
+
+    func testColorParsing() {
+        let hex = OverlayColor.parse("#ff0000")
+        XCTAssertEqual(hex.redComponent, 1.0, accuracy: 0.01)
+        XCTAssertEqual(hex.greenComponent, 0.0, accuracy: 0.01)
+        let named = OverlayColor.parse("cyan")
+        XCTAssertGreaterThan(named.blueComponent, 0.8)
+        let fallback = OverlayColor.parse("not-a-color")
+        XCTAssertEqual(fallback.redComponent, 1.0, accuracy: 0.01)
+    }
+}

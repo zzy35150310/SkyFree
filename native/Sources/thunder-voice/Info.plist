@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.thunder.voice</string>
+    <key>CFBundleName</key>
+    <string>thunder-voice</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Thunder 语音助手需要使用麦克风来识别您的语音指令。</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Thunder 语音助手需要使用语音识别来把您的语音转换为文字。</string>
+</dict>
+</plist>

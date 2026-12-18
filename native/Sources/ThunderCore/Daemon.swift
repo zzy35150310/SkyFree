@@ -7,6 +7,8 @@ public final class Daemon: @unchecked Sendable {
     private let epochController = EpochController()
     private lazy var executor = ActionExecutor(axCache: axCache, epochController: epochController)
     private let hotkeys = HotkeyManager()
+    private let voice = VoiceService()
+    private let overlay = OverlayManager()
 
     private let writeLock = NSLock()
     private var lastPermissions: PermissionSnapshot?
@@ -190,6 +192,40 @@ public final class Daemon: @unchecked Sendable {
         case "hotkey":
             return handleHotkey(id: id, params: params)
 
+        case "overlay_show":
+            let annotations: [OverlayAnnotation]
+            do {
+                annotations = try OverlayAnnotation.parseList(params["annotations"] ?? .null)
+            } catch let error as OverlayError {
+                return ProtocolCodec.errorResponse(id: id, code: "invalid_request", message: error.localizedDescription)
+            } catch {
+                return ProtocolCodec.errorResponse(id: id, code: "invalid_request", message: error.localizedDescription)
+            }
+            let durationMs = params["duration_ms"]?.intValue
+            if let durationMs, durationMs < 0 {
+                return ProtocolCodec.errorResponse(
+                    id: id,
+                    code: "invalid_request",
+                    message: "'duration_ms' must be >= 0"
+                )
+            }
+            runOnMainSync { [overlay = self.overlay] in
+                overlay.show(annotations: annotations, durationMs: durationMs)
+            }
+            return ProtocolCodec.okResponse(
+                id: id,
+                result: .object([
+                    "ok": .bool(true),
+                    "count": .number(Double(annotations.count))
+                ])
+            )
+
+        case "overlay_clear":
+            runOnMainSync { [overlay = self.overlay] in
+                overlay.clear()
+            }
+            return ProtocolCodec.okResponse(id: id, result: .object(["ok": .bool(true)]))
+
         case "stream_start":
             let format = ImageFormat(rawValue: params["format"]?.stringValue?.lowercased() ?? "jpeg") ?? .jpeg
             let options = StreamOptions(
@@ -228,6 +264,88 @@ public final class Daemon: @unchecked Sendable {
                 return ProtocolCodec.errorResponse(id: id, code: "capture_failed", message: error.localizedDescription)
             }
 
+        case "voice_permissions":
+            let wantsRequest = params["request"]?.boolValue ?? false
+            let snapshot = voice.permissions(request: wantsRequest)
+            guard let value = try? JSONValue.fromEncodable(snapshot) else {
+                return ProtocolCodec.errorResponse(id: id, code: "internal_error", message: "failed to encode voice permissions")
+            }
+            return ProtocolCodec.okResponse(id: id, result: value)
+
+        case "voice_transcribe":
+            guard let path = params["file"]?.stringValue ?? params["path"]?.stringValue, !path.isEmpty else {
+                return ProtocolCodec.errorResponse(
+                    id: id,
+                    code: "invalid_request",
+                    message: "voice_transcribe requires 'file' or 'path'"
+                )
+            }
+            let locale = params["locale"]?.stringValue ?? "zh-CN"
+            let timeout = params["timeout"]?.doubleValue ?? 30
+            do {
+                let text = try voice.transcribe(
+                    fileURL: URL(fileURLWithPath: path),
+                    locale: locale,
+                    timeout: timeout
+                )
+                return ProtocolCodec.okResponse(
+                    id: id,
+                    result: .object([
+                        "text": .string(text),
+                        "locale": .string(locale),
+                        "source": .string("file")
+                    ])
+                )
+            } catch let error as VoiceError {
+                return voiceErrorResponse(id: id, error: error)
+            } catch {
+                return ProtocolCodec.errorResponse(id: id, code: "recognition_failed", message: error.localizedDescription)
+            }
+
+        case "voice_start":
+            let locale = params["locale"]?.stringValue ?? "zh-CN"
+            do {
+                try voice.start(
+                    locale: locale,
+                    onPartial: { [weak self] text in
+                        self?.emit(event: "voice_partial", data: .object([
+                            "text": .string(text),
+                            "locale": .string(locale)
+                        ]))
+                    },
+                    onFinal: { [weak self] text in
+                        self?.emit(event: "voice_final", data: .object([
+                            "text": .string(text),
+                            "locale": .string(locale)
+                        ]))
+                    }
+                )
+                return ProtocolCodec.okResponse(
+                    id: id,
+                    result: .object(["started": .bool(true), "locale": .string(locale)])
+                )
+            } catch let error as VoiceError {
+                return voiceErrorResponse(id: id, error: error)
+            } catch {
+                return ProtocolCodec.errorResponse(id: id, code: "no_audio", message: error.localizedDescription)
+            }
+
+        case "voice_stop":
+            let timeout = params["timeout"]?.doubleValue ?? 3.0
+            let text = voice.stop(timeout: timeout)
+            var result: [String: JSONValue] = [
+                "text": .string(text),
+                "stopped": .bool(true)
+            ]
+            if let error = voice.lastError {
+                result["error"] = .object([
+                    "code": .string(error.code),
+                    "message": .string(error.message),
+                    "guidance": error.guidance.map { .string($0) } ?? .null
+                ])
+            }
+            return ProtocolCodec.okResponse(id: id, result: .object(result))
+
         case "shutdown":
             return ProtocolCodec.okResponse(
                 id: id,
@@ -241,6 +359,27 @@ public final class Daemon: @unchecked Sendable {
                 message: "Unknown request type '\(request.type)'"
             )
         }
+    }
+
+    private func runOnMainSync(_ block: @escaping () -> Void) {
+        if Thread.isMainThread {
+            block()
+        } else {
+            DispatchQueue.main.sync(execute: block)
+        }
+    }
+
+    private func voiceErrorResponse(id: JSONValue?, error: VoiceError) -> Response {
+        var details: [String: JSONValue] = [:]
+        if let guidance = error.guidance {
+            details["guidance"] = .string(guidance)
+        }
+        return ProtocolCodec.errorResponse(
+            id: id,
+            code: error.code,
+            message: error.message,
+            details: details.isEmpty ? nil : .object(details)
+        )
     }
 
     private func handleHotkey(id: JSONValue?, params: JSONValue) -> Response {
@@ -368,8 +507,12 @@ public final class Daemon: @unchecked Sendable {
     }
 
     public func shutdown() {
+        voice.cancel()
         captureManager.stopAllStreams()
         hotkeys.stop()
+        runOnMainSync { [overlay = self.overlay] in
+            overlay.clear()
+        }
         permissionTimer?.invalidate()
         permissionTimer = nil
         exit(0)
