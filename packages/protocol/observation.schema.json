@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thunder-agent.local/protocol/observation.schema.json",
+  "title": "Observation",
+  "type": "object",
+  "required": ["frame_id", "timestamp_ms", "width", "height", "regions"],
+  "additionalProperties": false,
+  "properties": {
+    "frame_id": { "type": "integer", "minimum": 0 },
+    "timestamp_ms": { "type": "number", "minimum": 0 },
+    "width": { "type": "integer", "minimum": 1 },
+    "height": { "type": "integer", "minimum": 1 },
+    "dhash": { "type": "integer", "minimum": 0 },
+    "focused_window": { "type": ["string", "null"] },
+    "regions": {
+      "type": "array",
+      "items": { "$ref": "region.schema.json" },
+      "maxItems": 12
+    },
+    "cursor_ids": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "user_takeover": { "type": "boolean", "default": false }
+  }
+}

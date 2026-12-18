@@ -1,0 +1,91 @@
+# Thunder Agent sidecar configuration (copy to config.yaml)
+# Switch backends by changing `active_provider`; keys can come from env vars.
+active_provider: deepseek
+
+providers:
+  deepseek:
+    base_url: https://api.deepseek.com/v1
+    api_key_env: DEEPSEEK_API_KEY
+    # worker (non-thinking) / verifier (thinking)
+    worker_model: deepseek-flash
+    verifier_model: deepseek-v4-pro
+    worker_thinking: false
+    verifier_thinking: true
+    temperature: 0.0
+    max_tokens: 1024
+    timeout_s: 30
+    max_retries: 2
+    input_cost_per_mtok: 0.27
+    output_cost_per_mtok: 1.10
+
+  tongyi:
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    api_key_env: DASHSCOPE_API_KEY
+    worker_model: qwen-plus
+    verifier_model: qwen3-max
+    worker_thinking: false
+    verifier_thinking: true
+    temperature: 0.0
+    max_tokens: 1024
+    timeout_s: 30
+    max_retries: 2
+    input_cost_per_mtok: 0.4
+    output_cost_per_mtok: 1.2
+
+  doubao:
+    base_url: https://ark.cn-beijing.volces.com/api/v3
+    api_key_env: ARK_API_KEY
+    worker_model: doubao-seed-1-6-flash
+    verifier_model: doubao-seed-1-6
+    worker_thinking: false
+    verifier_thinking: true
+    temperature: 0.0
+    max_tokens: 1024
+    timeout_s: 30
+    max_retries: 2
+    input_cost_per_mtok: 0.15
+    output_cost_per_mtok: 0.15
+
+  zhipu:
+    base_url: https://open.bigmodel.cn/api/paas/v4
+    api_key_env: ZHIPU_API_KEY
+    worker_model: glm-4-flash
+    verifier_model: glm-4.5
+    worker_thinking: false
+    verifier_thinking: true
+    temperature: 0.0
+    max_tokens: 1024
+    timeout_s: 30
+    max_retries: 2
+    input_cost_per_mtok: 0.0
+    output_cost_per_mtok: 0.0
+
+  ollama:
+    base_url: http://localhost:11434/v1
+    api_key_env: OLLAMA_API_KEY  # optional; any non-empty value works
+    worker_model: qwen3:8b
+    verifier_model: qwen3:8b
+    worker_thinking: false
+    verifier_thinking: true
+    temperature: 0.0
+    max_tokens: 1024
+    timeout_s: 60
+    max_retries: 1
+    input_cost_per_mtok: 0.0
+    output_cost_per_mtok: 0.0
+
+agent:
+  # fake: true forces mock responses (no network); also auto-enabled without api key
+  fake: false
+  workers:
+    max_concurrency: 4
+    default_deadline_s: 10.0
+    cache_completed: false
+  verifier:
+    thinking: true
+    max_validation_retries: 2
+  budget:
+    max_steps: 20
+    max_tokens: 100000
+    max_cost_usd: 1.0
+  event_log: events.jsonl

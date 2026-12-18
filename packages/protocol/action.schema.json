@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thunder-agent.local/protocol/action.schema.json",
+  "title": "Action",
+  "type": "object",
+  "required": ["action_id", "code"],
+  "additionalProperties": false,
+  "properties": {
+    "action_id": { "type": "string" },
+    "code": { "type": "integer", "minimum": 0, "maximum": 4095 },
+    "cursor_id": { "type": "string" },
+    "region_id": { "type": ["string", "null"] },
+    "wait_ms": { "type": "integer", "minimum": 0, "maximum": 60000 },
+    "confirm_required": { "type": "boolean", "default": false },
+    "metadata": { "type": "object" }
+  }
+}

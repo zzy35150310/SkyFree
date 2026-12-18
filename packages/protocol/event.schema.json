@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thunder-agent.local/protocol/event.schema.json",
+  "title": "Event",
+  "type": "object",
+  "required": ["event_id", "run_id", "epoch", "type", "timestamp_ms", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": { "type": "string" },
+    "run_id": { "type": "string" },
+    "epoch": { "type": "integer", "minimum": 0 },
+    "type": {
+      "type": "string",
+      "enum": [
+        "run_started",
+        "state_changed",
+        "observation",
+        "plan",
+        "action",
+        "verify",
+        "confirm_requested",
+        "confirm_resolved",
+        "budget_updated",
+        "budget_exceeded",
+        "run_paused",
+        "run_resumed",
+        "run_cancelled",
+        "run_done",
+        "error"
+      ]
+    },
+    "timestamp_ms": { "type": "number", "minimum": 0 },
+    "payload": { "type": "object" }
+  }
+}

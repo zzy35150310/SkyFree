@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thunder-agent.local/protocol/confirm.schema.json",
+  "title": "Confirm",
+  "type": "object",
+  "required": ["confirm_id", "run_id", "action_code", "reason", "risk"],
+  "additionalProperties": false,
+  "properties": {
+    "confirm_id": { "type": "string" },
+    "run_id": { "type": "string" },
+    "epoch": { "type": "integer", "minimum": 0 },
+    "action_code": { "type": "integer", "minimum": 0, "maximum": 4095 },
+    "reason": { "type": "string" },
+    "risk": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+    "status": { "type": "string", "enum": ["pending", "approved", "denied", "expired"], "default": "pending" },
+    "expires_at_ms": { "type": "number", "minimum": 0 }
+  }
+}

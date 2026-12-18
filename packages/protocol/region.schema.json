@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thunder-agent.local/protocol/region.schema.json",
+  "title": "Region",
+  "type": "object",
+  "required": ["x", "y", "w", "h"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "description": "Stable region id within a frame" },
+    "x": { "type": "integer", "minimum": 0 },
+    "y": { "type": "integer", "minimum": 0 },
+    "w": { "type": "integer", "minimum": 1 },
+    "h": { "type": "integer", "minimum": 1 },
+    "window_id": { "type": ["string", "null"] },
+    "score": { "type": "number", "minimum": 0, "maximum": 1 },
+    "kind": { "type": "string" }
+  }
+}

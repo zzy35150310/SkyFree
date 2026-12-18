@@ -1,0 +1,136 @@
+"""FIM (Frame Intent Model): small multi-task CNN/MLP with 3 classification heads + confidence."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import torch
+import torch.nn as nn
+
+from synth import AX_DIM, CHANGE_TYPES, COMPONENTS, INTENTS
+
+NUM_CHANGE = len(CHANGE_TYPES)
+NUM_COMPONENT = len(COMPONENTS)
+NUM_INTENT = len(INTENTS)
+
+
+class FIMModel(nn.Module):
+    """Inputs:
+      frame:    (B, 3, 128, 128) normalized RGB change crop
+      temporal: (B, 8, 64, 64)   normalized grayscale previous frames
+      ax:       (B, 48)          AX summary features
+
+    Outputs dict:
+      change_type (B,9), component (B,9), intent (B,8), confidence_logit (B,1)
+    """
+
+    def __init__(self, ax_dim: int = AX_DIM, dropout: float = 0.1):
+        super().__init__()
+        self.frame_encoder = nn.Sequential(
+            nn.Conv2d(3, 16, 3, stride=2, padding=1), nn.BatchNorm2d(16), nn.ReLU(inplace=True),
+            nn.Conv2d(16, 32, 3, stride=2, padding=1), nn.BatchNorm2d(32), nn.ReLU(inplace=True),
+            nn.Conv2d(32, 48, 3, stride=2, padding=1), nn.BatchNorm2d(48), nn.ReLU(inplace=True),
+            nn.Conv2d(48, 64, 3, stride=2, padding=1), nn.BatchNorm2d(64), nn.ReLU(inplace=True),
+            nn.AdaptiveAvgPool2d(2),
+            nn.Flatten(),  # 64*2*2 = 256
+        )
+        self.temporal_encoder = nn.Sequential(
+            nn.Conv2d(8, 16, 3, stride=2, padding=1), nn.BatchNorm2d(16), nn.ReLU(inplace=True),
+            nn.Conv2d(16, 32, 3, stride=2, padding=1), nn.BatchNorm2d(32), nn.ReLU(inplace=True),
+            nn.Conv2d(32, 32, 3, stride=2, padding=1), nn.BatchNorm2d(32), nn.ReLU(inplace=True),
+            nn.AdaptiveAvgPool2d(2),
+            nn.Flatten(),  # 32*2*2 = 128
+        )
+        self.ax_encoder = nn.Sequential(
+            nn.Linear(ax_dim, 64), nn.ReLU(inplace=True),
+            nn.Linear(64, 64), nn.ReLU(inplace=True),
+        )
+        self.fusion = nn.Sequential(
+            nn.Linear(256 + 128 + 64, 128), nn.ReLU(inplace=True),
+            nn.Dropout(dropout),
+        )
+        self.change_head = nn.Linear(128, NUM_CHANGE)
+        self.component_head = nn.Linear(128, NUM_COMPONENT)
+        self.intent_head = nn.Linear(128, NUM_INTENT)
+        self.confidence_head = nn.Linear(128, 1)
+
+    def forward(self, frame: torch.Tensor, temporal: torch.Tensor,
+                ax: torch.Tensor) -> dict[str, torch.Tensor]:
+        f = self.frame_encoder(frame)
+        t = self.temporal_encoder(temporal)
+        a = self.ax_encoder(ax)
+        z = self.fusion(torch.cat([f, t, a], dim=1))
+        return {
+            "change_type": self.change_head(z),
+            "component": self.component_head(z),
+            "intent": self.intent_head(z),
+            "confidence_logit": self.confidence_head(z),
+        }
+
+    @torch.no_grad()
+    def predict(self, frame: torch.Tensor, temporal: torch.Tensor,
+                ax: torch.Tensor) -> dict[str, torch.Tensor]:
+        out = self.forward(frame, temporal, ax)
+        res: dict[str, torch.Tensor] = {}
+        probs = {}
+        for key in ("change_type", "component", "intent"):
+            p = torch.softmax(out[key], dim=-1)
+            probs[key] = p
+            res[key] = p.argmax(dim=-1)
+            res[f"{key}_probs"] = p
+        res["confidence"] = torch.sigmoid(out["confidence_logit"]).squeeze(-1)
+        # Blend head confidence with mean max-prob for a more stable score.
+        mean_p = (probs["change_type"].max(-1).values
+                  + probs["component"].max(-1).values
+                  + probs["intent"].max(-1).values) / 3.0
+        res["confidence"] = (0.5 * res["confidence"] + 0.5 * mean_p).clamp(0.0, 1.0)
+        return res
+
+
+def count_parameters(model: nn.Module) -> int:
+    return sum(p.numel() for p in model.parameters() if p.requires_grad)
+
+
+def save_checkpoint(path: str | Path, model: FIMModel, meta: dict[str, Any]) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save({
+        "state_dict": model.state_dict(),
+        "meta": meta,
+        "classes": {
+            "change_type": CHANGE_TYPES,
+            "component": COMPONENTS,
+            "intent": INTENTS,
+        },
+        "ax_dim": AX_DIM,
+    }, path)
+
+
+def load_checkpoint(path: str | Path, map_location: str | torch.device = "cpu"
+                    ) -> tuple[FIMModel, dict[str, Any]]:
+    ckpt = torch.load(path, map_location=map_location, weights_only=False)
+    model = FIMModel(ax_dim=ckpt.get("ax_dim", AX_DIM))
+    model.load_state_dict(ckpt["state_dict"])
+    model.eval()
+    return model, ckpt.get("meta", {})
+
+
+def select_device(pref: str = "auto") -> torch.device:
+    if pref == "cpu":
+        return torch.device("cpu")
+    if pref == "mps":
+        return torch.device("mps") if torch.backends.mps.is_available() else torch.device("cpu")
+    if pref == "auto":
+        if torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
+    return torch.device(pref)
+
+
+if __name__ == "__main__":
+    m = FIMModel()
+    n = count_parameters(m)
+    x = (torch.randn(2, 3, 128, 128), torch.randn(2, 8, 64, 64), torch.randn(2, AX_DIM))
+    out = m(*x)
+    print({k: tuple(v.shape) for k, v in out.items()}, "params:", n)
