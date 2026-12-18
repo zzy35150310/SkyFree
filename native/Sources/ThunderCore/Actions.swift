@@ -560,13 +560,11 @@ public final class ActionExecutor: @unchecked Sendable {
     }
 
     private func typeUnicode(_ text: String, epoch: Int) throws {
-        let units = Array(text.utf16)
-        let chunkSize = 20
-        var index = 0
-        while index < units.count {
+        // One Character per event: apps like Calculator only accept the first
+        // character when several are packed into a single synthetic key event.
+        for ch in text {
             try checkCancelled(epoch)
-            let end = min(index + chunkSize, units.count)
-            let chunk = Array(units[index..<end])
+            let chunk = Array(String(ch).utf16)
             guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
                   let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else {
                 throw ActionError.eventCreationFailed("type unicode")
@@ -581,8 +579,7 @@ public final class ActionExecutor: @unchecked Sendable {
             SyntheticEvent.stamp(up, marker: marker)
             down.post(tap: .cghidEventTap)
             up.post(tap: .cghidEventTap)
-            index = end
-            usleep(12_000)
+            usleep(10_000)
         }
     }
 
