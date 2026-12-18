@@ -45,6 +45,7 @@ class VerifyResult:
     skipped: bool = False
     cancelled: bool = False
     elapsed_s: float = 0.0
+    model: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -56,6 +57,7 @@ class VerifyResult:
             "cancelled": self.cancelled,
             "usage": self.usage,
             "cost_usd": self.cost_usd,
+            "model": self.model,
         }
 
 
@@ -134,6 +136,7 @@ class Verifier:
             usage=resp.usage.to_dict(),
             cost_usd=resp.cost_usd,
             elapsed_s=time.monotonic() - start,
+            model=resp.model,
         )
 
     async def verify_safe(

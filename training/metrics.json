@@ -1,158 +1,327 @@
 {
   "args": {
-    "data_dir": "training/data/synth",
-    "n_train": 800,
-    "n_val": 200,
+    "data_dir": "/Users/zzy/code/thunder-agent/training/data/synth",
+    "n_train": 1200,
+    "n_val": 300,
     "data_seed": 42,
     "chinese": false,
-    "epochs": 5,
+    "epochs": 12,
     "batch_size": 64,
     "lr": 0.004,
     "weight_decay": 0.0001,
+    "augment": true,
     "seed": 0,
     "device": "auto",
     "max_train": null,
     "max_val": null,
-    "out": "training/checkpoints/fim.pt",
-    "metrics": "training/metrics.json"
+    "out": "/Users/zzy/code/thunder-agent/training/checkpoints/fim.pt",
+    "metrics": "/Users/zzy/code/thunder-agent/training/metrics.json"
   },
-  "params": 130459,
+  "params": 276291,
   "device": "mps",
-  "best_epoch": 5,
+  "best_epoch": 11,
   "best_val": {
-    "change_type_acc": 0.895,
-    "change_type_macro_f1": 0.8199736676674024,
-    "component_acc": 0.86,
-    "component_macro_f1": 0.7867873983357735,
-    "intent_acc": 0.885,
-    "intent_macro_f1": 0.7899562506807908,
-    "val_loss": 1.3404020965099335,
-    "confidence_mean": 0.7749192118644714,
-    "joint_acc": 0.7649999856948853,
-    "ece": 0.08179397925734519
+    "change_type_acc": 1.0,
+    "change_type_macro_f1": 1.0,
+    "component_acc": 0.97,
+    "component_macro_f1": 0.9576451532413928,
+    "intent_acc": 1.0,
+    "intent_macro_f1": 1.0,
+    "val_loss": 0.20623281225562096,
+    "confidence_mean": 0.9609077572822571,
+    "joint_acc": 0.9700000286102295,
+    "ece": 0.027929746657609937
   },
   "history": [
     {
       "epoch": 1,
       "train": {
-        "loss_change_type": 1.876562632047213,
-        "loss_component": 2.00699742940756,
-        "loss_intent": 1.646718401175279,
-        "loss_confidence": 0.48092002593553984,
-        "loss_total": 6.449821692246657
+        "loss_change_type": 1.9165806128428533,
+        "loss_component": 2.0201583733925452,
+        "loss_intent": 1.7305282996251032,
+        "loss_confidence": 0.4728587636580834,
+        "loss_total": 6.627103292025053
       },
       "val": {
-        "change_type_acc": 0.395,
-        "change_type_macro_f1": 0.31301912069175497,
-        "component_acc": 0.37,
-        "component_macro_f1": 0.21511593333225212,
-        "intent_acc": 0.57,
-        "intent_macro_f1": 0.3968651477832512,
-        "val_loss": 5.771497845649719,
-        "confidence_mean": 0.2322920858860016,
-        "joint_acc": 0.14499999582767487,
-        "ece": 0.18690865859389305
+        "change_type_acc": 0.425,
+        "change_type_macro_f1": 0.3259749476096796,
+        "component_acc": 0.17,
+        "component_macro_f1": 0.057000239296346136,
+        "intent_acc": 0.335,
+        "intent_macro_f1": 0.06273408239700375,
+        "val_loss": 7.188109040260315,
+        "confidence_mean": 0.3846774995326996,
+        "joint_acc": 0.05000000074505806,
+        "ece": 0.3346774608641863
       },
-      "seconds": 14.98,
-      "lr": 0.003618033988749895
+      "seconds": 10.9,
+      "lr": 0.003931851652578137
     },
     {
       "epoch": 2,
       "train": {
-        "loss_change_type": 1.1216097382398753,
-        "loss_component": 1.4315570959678063,
-        "loss_intent": 1.017185362485739,
-        "loss_confidence": 0.7289810547461877,
-        "loss_total": 4.224741018735445
+        "loss_change_type": 1.1834217447500963,
+        "loss_component": 1.3889694213867188,
+        "loss_intent": 1.0442690711755018,
+        "loss_confidence": 0.5898533188379728,
+        "loss_total": 4.256765402280367
       },
       "val": {
-        "change_type_acc": 0.495,
-        "change_type_macro_f1": 0.3932533258536923,
-        "component_acc": 0.525,
-        "component_macro_f1": 0.32312651422459265,
-        "intent_acc": 0.645,
-        "intent_macro_f1": 0.5048660685009789,
-        "val_loss": 3.7452207803726196,
-        "confidence_mean": 0.46193528175354004,
-        "joint_acc": 0.24500000476837158,
-        "ece": 0.22729098342359066
+        "change_type_acc": 0.59,
+        "change_type_macro_f1": 0.4187071150675862,
+        "component_acc": 0.44,
+        "component_macro_f1": 0.306978021978022,
+        "intent_acc": 0.6,
+        "intent_macro_f1": 0.3900273000011106,
+        "val_loss": 3.812613010406494,
+        "confidence_mean": 0.4859214723110199,
+        "joint_acc": 0.30000001192092896,
+        "ece": 0.22688254714012143
       },
-      "seconds": 7.95,
-      "lr": 0.002618033988749895
+      "seconds": 4.89,
+      "lr": 0.003732050807568878
     },
     {
       "epoch": 3,
       "train": {
-        "loss_change_type": 0.6212386443064764,
-        "loss_component": 0.8280747945492084,
-        "loss_intent": 0.5892217686543098,
-        "loss_confidence": 0.7364572011507474,
-        "loss_total": 2.480437498826247
+        "loss_change_type": 0.7118296806628888,
+        "loss_component": 0.8001807240339426,
+        "loss_intent": 0.6363897759180802,
+        "loss_confidence": 0.6913498961008512,
+        "loss_total": 2.6048650649877696
       },
       "val": {
-        "change_type_acc": 0.85,
-        "change_type_macro_f1": 0.8345448898935337,
-        "component_acc": 0.77,
-        "component_macro_f1": 0.6519354899150297,
-        "intent_acc": 0.815,
-        "intent_macro_f1": 0.7509896277306214,
-        "val_loss": 2.1745172441005707,
-        "confidence_mean": 0.6544167399406433,
-        "joint_acc": 0.6449999809265137,
-        "ece": 0.04905280813574791
+        "change_type_acc": 0.725,
+        "change_type_macro_f1": 0.6546591913664608,
+        "component_acc": 0.625,
+        "component_macro_f1": 0.5067274191469188,
+        "intent_acc": 0.8,
+        "intent_macro_f1": 0.7319561670779361,
+        "val_loss": 3.1109189987182617,
+        "confidence_mean": 0.6555517315864563,
+        "joint_acc": 0.41999998688697815,
+        "ece": 0.23555172458291057
       },
-      "seconds": 3.94,
-      "lr": 0.0013819660112501053
+      "seconds": 5.39,
+      "lr": 0.003414213562373095
     },
     {
       "epoch": 4,
       "train": {
-        "loss_change_type": 0.3846088647842407,
-        "loss_component": 0.5766945137427404,
-        "loss_intent": 0.3681858697762856,
-        "loss_confidence": 0.5463190193359668,
-        "loss_total": 1.6228459890072162
+        "loss_change_type": 0.40191808342933655,
+        "loss_component": 0.5162708919781905,
+        "loss_intent": 0.3772484866472391,
+        "loss_confidence": 0.6453282145353464,
+        "loss_total": 1.6131273416372447
       },
       "val": {
-        "change_type_acc": 0.79,
-        "change_type_macro_f1": 0.7301457764786812,
-        "component_acc": 0.83,
-        "component_macro_f1": 0.8029378754868951,
-        "intent_acc": 0.8,
-        "intent_macro_f1": 0.7069400305569682,
-        "val_loss": 2.0347578823566437,
-        "confidence_mean": 0.7257350087165833,
+        "change_type_acc": 0.895,
+        "change_type_macro_f1": 0.8786429126142661,
+        "component_acc": 0.785,
+        "component_macro_f1": 0.7244743759513735,
+        "intent_acc": 0.88,
+        "intent_macro_f1": 0.8324508824508825,
+        "val_loss": 1.2654811143875122,
+        "confidence_mean": 0.7755380272865295,
         "joint_acc": 0.675000011920929,
-        "ece": 0.08943503193557263
+        "ece": 0.11364322707057
       },
-      "seconds": 3.17,
-      "lr": 0.0003819660112501053
+      "seconds": 3.75,
+      "lr": 0.003
     },
     {
       "epoch": 5,
       "train": {
-        "loss_change_type": 0.30313100149998295,
-        "loss_component": 0.5086250626123868,
-        "loss_intent": 0.2713356866286351,
-        "loss_confidence": 0.5003730012820318,
-        "loss_total": 1.3188342176950896
+        "loss_change_type": 0.2458205263202007,
+        "loss_component": 0.4109069040188423,
+        "loss_intent": 0.2267187902560601,
+        "loss_confidence": 0.4943775167832008,
+        "loss_total": 1.0956811263011053
       },
       "val": {
         "change_type_acc": 0.895,
-        "change_type_macro_f1": 0.8199736676674024,
-        "component_acc": 0.86,
-        "component_macro_f1": 0.7867873983357735,
-        "intent_acc": 0.885,
-        "intent_macro_f1": 0.7899562506807908,
-        "val_loss": 1.3404020965099335,
-        "confidence_mean": 0.7749192118644714,
-        "joint_acc": 0.7649999856948853,
-        "ece": 0.08179397925734519
+        "change_type_macro_f1": 0.8976453157442972,
+        "component_acc": 0.865,
+        "component_macro_f1": 0.8090462118107236,
+        "intent_acc": 0.91,
+        "intent_macro_f1": 0.907273473652784,
+        "val_loss": 1.0872541815042496,
+        "confidence_mean": 0.8812816739082336,
+        "joint_acc": 0.7799999713897705,
+        "ece": 0.1432911752164364
       },
-      "seconds": 8.84,
+      "seconds": 3.31,
+      "lr": 0.0025176380902050418
+    },
+    {
+      "epoch": 6,
+      "train": {
+        "loss_change_type": 0.1866781831933902,
+        "loss_component": 0.32179654561556303,
+        "loss_intent": 0.15665786770673898,
+        "loss_confidence": 0.40826988907960743,
+        "loss_total": 0.8251154950031867
+      },
+      "val": {
+        "change_type_acc": 0.955,
+        "change_type_macro_f1": 0.9605345040695134,
+        "component_acc": 0.895,
+        "component_macro_f1": 0.8580647498660956,
+        "intent_acc": 0.96,
+        "intent_macro_f1": 0.9630317455504684,
+        "val_loss": 0.7397096306085587,
+        "confidence_mean": 0.8863173127174377,
+        "joint_acc": 0.8700000047683716,
+        "ece": 0.017192650586366653
+      },
+      "seconds": 3.83,
+      "lr": 0.002
+    },
+    {
+      "epoch": 7,
+      "train": {
+        "loss_change_type": 0.10719660268380092,
+        "loss_component": 0.2521347976647891,
+        "loss_intent": 0.09162938709442432,
+        "loss_confidence": 0.3295647009060933,
+        "loss_total": 0.5626884194520804
+      },
+      "val": {
+        "change_type_acc": 1.0,
+        "change_type_macro_f1": 1.0,
+        "component_acc": 0.965,
+        "component_macro_f1": 0.956469529951501,
+        "intent_acc": 0.995,
+        "intent_macro_f1": 0.9952991452991453,
+        "val_loss": 0.32322654500603676,
+        "confidence_mean": 0.9323193430900574,
+        "joint_acc": 0.9649999737739563,
+        "ece": 0.03268065869808197
+      },
+      "seconds": 3.05,
+      "lr": 0.0014823619097949587
+    },
+    {
+      "epoch": 8,
+      "train": {
+        "loss_change_type": 0.06850715096180256,
+        "loss_component": 0.21635042360195747,
+        "loss_intent": 0.0598999814918408,
+        "loss_confidence": 0.2436349833240876,
+        "loss_total": 0.42343453948314375
+      },
+      "val": {
+        "change_type_acc": 0.995,
+        "change_type_macro_f1": 0.9949468848693654,
+        "component_acc": 0.95,
+        "component_macro_f1": 0.9327732750822452,
+        "intent_acc": 0.995,
+        "intent_macro_f1": 0.9943152454780362,
+        "val_loss": 0.32868653535842896,
+        "confidence_mean": 0.9391890168190002,
+        "joint_acc": 0.949999988079071,
+        "ece": 0.02399394869804382
+      },
+      "seconds": 3.55,
+      "lr": 0.0010000000000000005
+    },
+    {
+      "epoch": 9,
+      "train": {
+        "loss_change_type": 0.0570335710564485,
+        "loss_component": 0.16977086663246155,
+        "loss_intent": 0.053808909052839644,
+        "loss_confidence": 0.1882381015099012,
+        "loss_total": 0.345165423475779
+      },
+      "val": {
+        "change_type_acc": 0.995,
+        "change_type_macro_f1": 0.9957576458791314,
+        "component_acc": 0.935,
+        "component_macro_f1": 0.9131583768265619,
+        "intent_acc": 0.995,
+        "intent_macro_f1": 0.9952273516140229,
+        "val_loss": 0.3049720786511898,
+        "confidence_mean": 0.9565542340278625,
+        "joint_acc": 0.9350000023841858,
+        "ece": 0.021554350852966305
+      },
+      "seconds": 5.62,
+      "lr": 0.0005857864376269051
+    },
+    {
+      "epoch": 10,
+      "train": {
+        "loss_change_type": 0.056985913417660274,
+        "loss_component": 0.15667375005208528,
+        "loss_intent": 0.04900484059292536,
+        "loss_confidence": 0.21374445867079955,
+        "loss_total": 0.32991581696730393
+      },
+      "val": {
+        "change_type_acc": 1.0,
+        "change_type_macro_f1": 1.0,
+        "component_acc": 0.97,
+        "component_macro_f1": 0.955405608037187,
+        "intent_acc": 1.0,
+        "intent_macro_f1": 1.0,
+        "val_loss": 0.23019593581557274,
+        "confidence_mean": 0.9608296155929565,
+        "joint_acc": 0.9700000286102295,
+        "ece": 0.023568158149719236
+      },
+      "seconds": 3.45,
+      "lr": 0.0002679491924311226
+    },
+    {
+      "epoch": 11,
+      "train": {
+        "loss_change_type": 0.04708081168624071,
+        "loss_component": 0.1513264557489982,
+        "loss_intent": 0.04074582400230261,
+        "loss_confidence": 0.16584915667772293,
+        "loss_total": 0.29269583179400516
+      },
+      "val": {
+        "change_type_acc": 1.0,
+        "change_type_macro_f1": 1.0,
+        "component_acc": 0.97,
+        "component_macro_f1": 0.9576451532413928,
+        "intent_acc": 1.0,
+        "intent_macro_f1": 1.0,
+        "val_loss": 0.20623281225562096,
+        "confidence_mean": 0.9609077572822571,
+        "joint_acc": 0.9700000286102295,
+        "ece": 0.027929746657609937
+      },
+      "seconds": 4.89,
+      "lr": 6.81483474218636e-05
+    },
+    {
+      "epoch": 12,
+      "train": {
+        "loss_change_type": 0.04703766881273343,
+        "loss_component": 0.15181592221443468,
+        "loss_intent": 0.04109613411128521,
+        "loss_confidence": 0.16327586884681994,
+        "loss_total": 0.29315296159340787
+      },
+      "val": {
+        "change_type_acc": 1.0,
+        "change_type_macro_f1": 1.0,
+        "component_acc": 0.965,
+        "component_macro_f1": 0.9538183064498854,
+        "intent_acc": 1.0,
+        "intent_macro_f1": 1.0,
+        "val_loss": 0.20477890223264694,
+        "confidence_mean": 0.9617173671722412,
+        "joint_acc": 0.9649999737739563,
+        "ece": 0.03295245319604874
+      },
+      "seconds": 3.16,
       "lr": 0.0
     }
   ],
-  "elapsed_seconds": 39.45,
-  "checkpoint": "training/checkpoints/fim.pt"
+  "elapsed_seconds": 56.01,
+  "checkpoint": "/Users/zzy/code/thunder-agent/training/checkpoints/fim.pt"
 }

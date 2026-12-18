@@ -221,6 +221,8 @@ class WorkerPool:
                 "cost_usd": jr.response.cost_usd,
                 "thinking": jr.response.thinking,
                 "fake": jr.response.fake,
+                "attempts": jr.attempts,
+                "elapsed_s": result.elapsed_s,
             }
         return result
 

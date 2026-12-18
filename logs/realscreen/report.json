@@ -1,0 +1,47 @@
+{
+  "ok": true,
+  "timestamp": "2026-12-18T14:25:10.478486+00:00",
+  "backend": "MacOSScreenBackend",
+  "frames": [
+    {
+      "index": 0,
+      "width": 1408,
+      "height": 881,
+      "path": "/Users/zzy/code/thunder-agent/logs/realscreen/frame_0.png"
+    },
+    {
+      "index": 1,
+      "width": 1408,
+      "height": 881,
+      "path": "/Users/zzy/code/thunder-agent/logs/realscreen/frame_1.png"
+    }
+  ],
+  "diff": {
+    "changed": false,
+    "dhash_hamming": 0,
+    "tile_count": 0,
+    "regions": []
+  },
+  "fim": {
+    "source": "/Users/zzy/code/thunder-agent/training/checkpoints/fim.pt",
+    "crop_box": {
+      "x": 0,
+      "y": 0,
+      "w": 1408,
+      "h": 881
+    },
+    "result": {
+      "change_type": "none",
+      "component": "menu",
+      "intent": "dismiss",
+      "confidence": 0.668992
+    }
+  },
+  "timings_ms": {
+    "capture_ms": 746.688,
+    "diff_ms": 1.178,
+    "fim_ms": 31.744,
+    "total_ms": 1718.546
+  },
+  "out_dir": "/Users/zzy/code/thunder-agent/logs/realscreen"
+}
