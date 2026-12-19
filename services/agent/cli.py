@@ -205,7 +205,9 @@ def _build_llms(
             )
         )
         return w, v
-    api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    from .credentials import load_deepseek_api_key
+
+    api_key = load_deepseek_api_key()
     if not api_key:
         raise RuntimeError(
             "DEEPSEEK_API_KEY is not set. Export it or use --provider fake."

@@ -29,6 +29,8 @@ class FakeClient:
             return {"ok": True, "count": len((params or {}).get("annotations", []))}
         if type == "overlay_clear":
             return {"ok": True}
+        if type in ("overlay_cursor", "overlay_cursor_animate", "overlay_cursors_clear"):
+            return {"ok": True}
         raise AssertionError(f"unexpected type {type}")
 
     def close(self):
@@ -52,6 +54,8 @@ for line in sys.stdin:
         else:
             print(json.dumps({{"id": rid, "ok": True, "result": {{"ok": True, "count": len(params["annotations"])}}}}), flush=True)
     elif t == "overlay_clear":
+        print(json.dumps({{"id": rid, "ok": True, "result": {{"ok": True}}}}), flush=True)
+    elif t in ("overlay_cursor", "overlay_cursor_animate", "overlay_cursors_clear"):
         print(json.dumps({{"id": rid, "ok": True, "result": {{"ok": True}}}}), flush=True)
     elif t == "shutdown":
         print(json.dumps({{"id": rid, "ok": True, "result": {{"ok": True}}}}), flush=True)
@@ -173,3 +177,22 @@ def test_missing_daemon_reports_clear_error(tmp_path, monkeypatch):
     with pytest.raises(OverlayError) as excinfo:
         OverlayClient(binary=tmp_path / "does-not-exist")
     assert "not found" in str(excinfo.value).lower()
+
+
+def test_cursor_helpers_and_rpcs():
+    from services.agent.overlay import make_cursor
+
+    cursor = make_cursor(10, 20, label="SkyFree", color="cyan")
+    assert cursor["kind"] == "cursor" and cursor["label"] == "SkyFree"
+    fake = FakeClient()
+    client = OverlayClient(client=fake)
+    assert client.show_cursor(10, 20, label="SkyFree", color="cyan") == {"ok": True}
+    assert fake.calls[-1][0] == "overlay_cursor"
+    assert fake.calls[-1][1]["label"] == "SkyFree"
+    assert client.animate_cursor([(0, 0), (10, 10), (20, 30)], duration_ms=200, label="SkyFree") == {"ok": True}
+    assert fake.calls[-1][0] == "overlay_cursor_animate"
+    assert len(fake.calls[-1][1]["points"]) == 3
+    assert client.clear_cursors() == {"ok": True}
+    assert fake.calls[-1][0] == "overlay_cursors_clear"
+    with pytest.raises(OverlayError):
+        client.animate_cursor([])

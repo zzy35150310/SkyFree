@@ -169,7 +169,11 @@ async def _run(args: argparse.Namespace, api_key: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    try:
+        from services.agent.credentials import load_deepseek_api_key
+        api_key = load_deepseek_api_key()
+    except Exception:
+        api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     if not api_key:
         print("error: DEEPSEEK_API_KEY is not set.", file=sys.stderr)
         print(USAGE, file=sys.stderr)

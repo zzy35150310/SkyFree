@@ -1,11 +1,13 @@
 import AppKit
 import Foundation
+import QuartzCore
 
 public enum OverlayKind: String, Codable, Sendable {
     case box
     case arrow
     case label
     case dot
+    case cursor
 }
 
 public enum OverlayError: Error, LocalizedError, Equatable, Sendable {
@@ -112,7 +114,7 @@ public struct OverlayAnnotation: Codable, Equatable, Sendable {
         }
         guard let rawKind = object["kind"]?.stringValue?.lowercased(),
               let kind = OverlayKind(rawValue: rawKind) else {
-            throw OverlayError.invalidAnnotation("annotation 'kind' must be one of box, arrow, label, dot")
+            throw OverlayError.invalidAnnotation("annotation 'kind' must be one of box, arrow, label, dot, cursor")
         }
 
         func number(_ keys: String...) throws -> Double? {
@@ -199,6 +201,15 @@ public struct OverlayAnnotation: Codable, Equatable, Sendable {
                 kind: .dot, x: x, y: y, radius: radius,
                 label: object["label"]?.stringValue ?? object["text"]?.stringValue,
                 color: color, lineWidth: lineWidth, screen: screen
+            )
+
+        case .cursor:
+            let x = try requiredNumber("x")
+            let y = try requiredNumber("y")
+            return OverlayAnnotation(
+                kind: .cursor, x: x, y: y,
+                label: object["label"]?.stringValue ?? object["text"]?.stringValue,
+                color: color, fontSize: fontSize, lineWidth: lineWidth, screen: screen
             )
         }
     }
@@ -379,7 +390,89 @@ private final class OverlayView: NSView {
             if let label = annotation.label, !label.isEmpty {
                 drawText(label, at: CGPoint(x: center.x + radius + 8, y: center.y + 8), color: color, fontSize: annotation.fontSize ?? 14, topAnchored: true)
             }
+
+        case .cursor:
+            guard let x = annotation.x, let y = annotation.y else { return }
+            drawCursor(at: point(x, y), color: color, label: annotation.label, fontSize: annotation.fontSize ?? 14)
         }
+    }
+
+    private func drawCursor(at tip: CGPoint, color: NSColor, label: String?, fontSize: Double) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        // Figma/Linear-style pointer: rounded arrow, colored fill, white outline, soft shadow.
+        let scale: CGFloat = 1.55
+        func p(_ dx: CGFloat, _ dy: CGFloat) -> CGPoint {
+            // Screen-style offsets (positive dy = downward) -> AppKit (positive y = upward).
+            CGPoint(x: tip.x + dx * scale, y: tip.y - dy * scale)
+        }
+        let path = CGMutablePath()
+        path.move(to: p(0, 0))
+        path.addLine(to: p(0, 16.5))
+        path.addLine(to: p(4.3, 12.7))
+        path.addLine(to: p(7.1, 19.2))
+        path.addLine(to: p(9.7, 18.1))
+        path.addLine(to: p(6.8, 11.8))
+        path.addLine(to: p(12.2, 11.8))
+        path.closeSubpath()
+
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: -2.5), blur: 7, color: NSColor.black.withAlphaComponent(0.45).cgColor)
+        context.setFillColor(color.cgColor)
+        context.addPath(path)
+        context.fillPath()
+        context.restoreGState()
+
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.96).cgColor)
+        context.setLineWidth(2.2)
+        context.setLineJoin(.round)
+        context.setLineCap(.round)
+        context.addPath(path)
+        context.strokePath()
+
+        // Subtle highlight along the left edge for a glassy look.
+        context.saveGState()
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.55).cgColor)
+        context.setLineWidth(1.0)
+        context.move(to: p(1.5, 2.5))
+        context.addLine(to: p(1.5, 11.5))
+        context.strokePath()
+        context.restoreGState()
+
+        if let label, !label.isEmpty {
+            drawCursorLabel(label, tip: tip, color: color, fontSize: fontSize)
+        }
+    }
+
+    private func drawCursorLabel(_ text: String, tip: CGPoint, color: NSColor, fontSize: Double) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let font = NSFont.systemFont(ofSize: CGFloat(fontSize), weight: .semibold)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor.white
+        ]
+        let attributed = NSAttributedString(string: text, attributes: attributes)
+        let textSize = attributed.size()
+        let padding = CGSize(width: 9, height: 5)
+        let size = CGSize(width: textSize.width + padding.width * 2, height: textSize.height + padding.height * 2)
+        // Place the pill below-right of the pointer tip (screen space), convert to AppKit.
+        let rect = CGRect(
+            x: tip.x + 14,
+            y: tip.y - 22 - size.height,
+            width: size.width,
+            height: size.height
+        )
+        let pill = CGPath(roundedRect: rect, cornerWidth: size.height / 2, cornerHeight: size.height / 2, transform: nil)
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: -1.5), blur: 5, color: NSColor.black.withAlphaComponent(0.35).cgColor)
+        context.setFillColor(color.withAlphaComponent(0.95).cgColor)
+        context.addPath(pill)
+        context.fillPath()
+        context.restoreGState()
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.85).cgColor)
+        context.setLineWidth(1.0)
+        context.addPath(pill)
+        context.strokePath()
+        attributed.draw(at: CGPoint(x: rect.minX + padding.width, y: rect.minY + padding.height))
     }
 
     private func drawLabel(_ text: String, topLeft: CGPoint, color: NSColor, fontSize: Double) {
@@ -432,6 +525,13 @@ public final class OverlayManager: @unchecked Sendable {
     private var panels: [NSPanel] = []
     private var dismissWorkItem: DispatchWorkItem?
     private var configured = false
+
+    // Persistent virtual cursor layer (animated, updated in place).
+    private var cursorPanels: [NSPanel] = []
+    private var cursorViews: [OverlayView] = []
+    private var cursorStates: [String: OverlayAnnotation] = [:]
+    private var cursorTimer: Timer?
+    private var cursorAnimations: [String: (points: [CGPoint], start: CFTimeInterval, duration: CFTimeInterval)] = [:]
 
     public init() {}
 
@@ -501,6 +601,125 @@ public final class OverlayManager: @unchecked Sendable {
             panel.close()
         }
         panels.removeAll()
+        clearCursors()
+    }
+
+    // MARK: - Virtual cursors
+
+    public func showCursor(id: String = "agent", x: Double, y: Double, label: String? = nil, color: String? = nil, fontSize: Double? = nil) {
+        assert(Thread.isMainThread, "OverlayManager.showCursor must be called on the main thread")
+        let annotation = OverlayAnnotation(kind: .cursor, x: x, y: y, label: label, color: color, fontSize: fontSize)
+        cursorStates[id] = annotation
+        renderCursors()
+    }
+
+    public func animateCursor(id: String = "agent", points: [CGPoint], durationMs: Int, label: String? = nil, color: String? = nil) {
+        assert(Thread.isMainThread, "OverlayManager.animateCursor must be called on the main thread")
+        guard let first = points.first else { return }
+        let startAnnotation = OverlayAnnotation(kind: .cursor, x: Double(first.x), y: Double(first.y), label: label, color: color)
+        cursorStates[id] = startAnnotation
+        renderCursors()
+        guard points.count > 1, durationMs > 0 else { return }
+        let duration = Double(durationMs) / 1000.0
+        cursorAnimations[id] = (points: points, start: CACurrentMediaTime(), duration: duration)
+        startCursorTimerIfNeeded()
+    }
+
+    public func clearCursors() {
+        assert(Thread.isMainThread, "OverlayManager.clearCursors must be called on the main thread")
+        cursorTimer?.invalidate()
+        cursorTimer = nil
+        cursorAnimations.removeAll()
+        cursorStates.removeAll()
+        for panel in cursorPanels {
+            panel.orderOut(nil)
+            panel.close()
+        }
+        cursorPanels.removeAll()
+        cursorViews.removeAll()
+    }
+
+    private func startCursorTimerIfNeeded() {
+        guard cursorTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            self?.tickCursorAnimation()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        cursorTimer = timer
+    }
+
+    private func tickCursorAnimation() {
+        let now = CACurrentMediaTime()
+        var finished: [String] = []
+        for (id, anim) in cursorAnimations {
+            let progress = min(1.0, max(0.0, (now - anim.start) / anim.duration))
+            let pos = Self.interpolate(points: anim.points, t: progress)
+            if var state = cursorStates[id] {
+                state.x = Double(pos.x)
+                state.y = Double(pos.y)
+                cursorStates[id] = state
+            }
+            if progress >= 1.0 { finished.append(id) }
+        }
+        for id in finished { cursorAnimations.removeValue(forKey: id) }
+        renderCursors()
+        if cursorAnimations.isEmpty {
+            cursorTimer?.invalidate()
+            cursorTimer = nil
+        }
+    }
+
+    private static func interpolate(points: [CGPoint], t: Double) -> CGPoint {
+        guard points.count > 1 else { return points.first ?? .zero }
+        let scaled = t * Double(points.count - 1)
+        let index = min(points.count - 2, Int(scaled))
+        let frac = CGFloat(scaled - Double(index))
+        let a = points[index]
+        let b = points[index + 1]
+        return CGPoint(x: a.x + (b.x - a.x) * frac, y: a.y + (b.y - a.y) * frac)
+    }
+
+    private func renderCursors() {
+        guard !cursorStates.isEmpty else { return }
+        configureAppIfNeeded()
+        if cursorPanels.isEmpty {
+            let screens = NSScreen.screens
+            guard !screens.isEmpty else { return }
+            let primary = screens.first(where: { $0.frame.origin == .zero }) ?? screens[0]
+            let primaryHeight = primary.frame.height
+            for screen in screens {
+                let frame = screen.frame
+                let panel = OverlayPanel(
+                    contentRect: frame,
+                    styleMask: [.borderless, .nonactivatingPanel],
+                    backing: .buffered,
+                    defer: false
+                )
+                panel.isOpaque = false
+                panel.backgroundColor = .clear
+                panel.hasShadow = false
+                panel.ignoresMouseEvents = true
+                panel.hidesOnDeactivate = false
+                panel.isMovable = false
+                panel.isReleasedWhenClosed = false
+                panel.animationBehavior = .none
+                panel.level = .screenSaver
+                panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+                let view = OverlayView(frame: CGRect(origin: .zero, size: frame.size))
+                view.primaryHeight = primaryHeight
+                view.screenFrame = frame
+                panel.contentView = view
+                panel.setFrame(frame, display: true)
+                panel.orderFrontRegardless()
+                cursorPanels.append(panel)
+                cursorViews.append(view)
+            }
+        }
+        let annotations = Array(cursorStates.values)
+        for view in cursorViews {
+            view.annotations = annotations
+            view.needsDisplay = true
+        }
     }
 
     private func configureAppIfNeeded() {

@@ -14,7 +14,7 @@ from .adapters.base import BackendError
 from .adapters.macos import find_agentd_binary
 from .adapters.native import NativeClient
 
-ANNOTATION_KINDS = ("box", "arrow", "label", "dot")
+ANNOTATION_KINDS = ("box", "arrow", "label", "dot", "cursor")
 
 
 class OverlayError(BackendError):
@@ -56,7 +56,7 @@ def _validate_screen(screen: Any) -> int | None:
 
 def _base_fields(item: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    for key in ("color", "font_size", "line_width"):
+    for key in ("font_size", "line_width"):
         if key in item and item[key] is not None:
             out[key] = _finite_number(item[key], key)
             if out[key] <= 0:
@@ -167,6 +167,27 @@ def make_dot(
     return item
 
 
+def make_cursor(
+    x: float,
+    y: float,
+    *,
+    label: str | None = None,
+    color: str | None = None,
+    font_size: float | None = None,
+    screen: int | None = None,
+) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        "kind": "cursor",
+        "x": _finite_number(x, "x"),
+        "y": _finite_number(y, "y"),
+    }
+    text = _validate_label(label)
+    if text is not None:
+        item["label"] = text
+    item.update(_base_fields({"color": color, "font_size": font_size, "screen": screen}))
+    return item
+
+
 def validate_annotation(item: Any) -> dict[str, Any]:
     """Validate and normalize one annotation dict for the ``overlay_show`` RPC."""
     if not isinstance(item, dict):
@@ -207,6 +228,15 @@ def validate_annotation(item: Any) -> dict[str, Any]:
             item.get("x"),
             item.get("y"),
             item.get("text", item.get("label")),
+            color=item.get("color"),
+            font_size=item.get("font_size"),
+            screen=item.get("screen"),
+        )
+    if kind == "cursor":
+        return make_cursor(
+            item.get("x"),
+            item.get("y"),
+            label=item.get("label", item.get("text")),
             color=item.get("color"),
             font_size=item.get("font_size"),
             screen=item.get("screen"),
@@ -279,6 +309,70 @@ class OverlayClient:
     @staticmethod
     def dot(x: float, y: float, **kwargs: Any) -> dict[str, Any]:
         return make_dot(x, y, **kwargs)
+
+    @staticmethod
+    def cursor(x: float, y: float, **kwargs: Any) -> dict[str, Any]:
+        return make_cursor(x, y, **kwargs)
+
+    def show_cursor(
+        self,
+        x: float,
+        y: float,
+        *,
+        id: str = "agent",
+        label: str | None = None,
+        color: str | None = None,
+        font_size: float | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "id": id,
+            "x": _finite_number(x, "x"),
+            "y": _finite_number(y, "y"),
+        }
+        if label is not None:
+            params["label"] = _validate_label(label)
+        if color is not None:
+            params["color"] = _validate_color(color)
+        if font_size is not None:
+            params["font_size"] = _finite_number(font_size, "font_size")
+        try:
+            return self.client.request("overlay_cursor", params, timeout_s=self.timeout_s)
+        except BackendError as exc:
+            raise OverlayError(f"overlay_cursor failed: {exc}") from exc
+
+    def animate_cursor(
+        self,
+        points: list[tuple[float, float]],
+        *,
+        id: str = "agent",
+        duration_ms: int = 300,
+        label: str | None = None,
+        color: str | None = None,
+    ) -> dict[str, Any]:
+        if not points:
+            raise OverlayError("animate_cursor requires at least one point")
+        normalized = [
+            {"x": _finite_number(x, "x"), "y": _finite_number(y, "y")} for x, y in points
+        ]
+        params: dict[str, Any] = {
+            "id": id,
+            "points": normalized,
+            "duration_ms": int(max(0, duration_ms)),
+        }
+        if label is not None:
+            params["label"] = _validate_label(label)
+        if color is not None:
+            params["color"] = _validate_color(color)
+        try:
+            return self.client.request("overlay_cursor_animate", params, timeout_s=self.timeout_s)
+        except BackendError as exc:
+            raise OverlayError(f"overlay_cursor_animate failed: {exc}") from exc
+
+    def clear_cursors(self) -> dict[str, Any]:
+        try:
+            return self.client.request("overlay_cursors_clear", timeout_s=self.timeout_s)
+        except BackendError as exc:
+            raise OverlayError(f"overlay_cursors_clear failed: {exc}") from exc
 
     def show_annotations(
         self,

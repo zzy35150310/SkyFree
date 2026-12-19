@@ -226,6 +226,50 @@ public final class Daemon: @unchecked Sendable {
             }
             return ProtocolCodec.okResponse(id: id, result: .object(["ok": .bool(true)]))
 
+        case "overlay_cursor":
+            guard let x = params["x"]?.doubleValue, let y = params["y"]?.doubleValue else {
+                return ProtocolCodec.errorResponse(id: id, code: "invalid_request", message: "overlay_cursor requires x and y")
+            }
+            let cursorID = params["id"]?.stringValue ?? "agent"
+            let label = params["label"]?.stringValue
+            let color = params["color"]?.stringValue
+            let fontSize = params["font_size"]?.doubleValue
+            runOnMainSync { [overlay = self.overlay] in
+                overlay.showCursor(id: cursorID, x: x, y: y, label: label, color: color, fontSize: fontSize)
+            }
+            return ProtocolCodec.okResponse(id: id, result: .object(["ok": .bool(true), "id": .string(cursorID)]))
+
+        case "overlay_cursor_animate":
+            let cursorID = params["id"]?.stringValue ?? "agent"
+            let label = params["label"]?.stringValue
+            let color = params["color"]?.stringValue
+            let durationMs = params["duration_ms"]?.intValue ?? 300
+            guard let rawPoints = params["points"]?.arrayValue, !rawPoints.isEmpty else {
+                return ProtocolCodec.errorResponse(id: id, code: "invalid_request", message: "overlay_cursor_animate requires non-empty points")
+            }
+            var points: [CGPoint] = []
+            for item in rawPoints {
+                if let x = item["x"]?.doubleValue, let y = item["y"]?.doubleValue {
+                    points.append(CGPoint(x: x, y: y))
+                } else if let pair = item.arrayValue, pair.count >= 2,
+                          let x = pair[0].doubleValue, let y = pair[1].doubleValue {
+                    points.append(CGPoint(x: x, y: y))
+                }
+            }
+            guard !points.isEmpty else {
+                return ProtocolCodec.errorResponse(id: id, code: "invalid_request", message: "overlay_cursor_animate points must contain x/y")
+            }
+            runOnMainSync { [overlay = self.overlay] in
+                overlay.animateCursor(id: cursorID, points: points, durationMs: durationMs, label: label, color: color)
+            }
+            return ProtocolCodec.okResponse(id: id, result: .object(["ok": .bool(true), "id": .string(cursorID), "points": .number(Double(points.count))]))
+
+        case "overlay_cursors_clear":
+            runOnMainSync { [overlay = self.overlay] in
+                overlay.clearCursors()
+            }
+            return ProtocolCodec.okResponse(id: id, result: .object(["ok": .bool(true)]))
+
         case "stream_start":
             let format = ImageFormat(rawValue: params["format"]?.stringValue?.lowercased() ?? "jpeg") ?? .jpeg
             let options = StreamOptions(

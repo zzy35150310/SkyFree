@@ -469,6 +469,7 @@ def test_ax_selector_resolution_and_textedit_loop(tmp_path, monkeypatch):
 
 def test_deepseek_planner_requires_api_key(monkeypatch):
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.setenv("SKYFREE_DISABLE_CONFIG", "1")
     with pytest.raises(DeepSeekPlannerUnavailable) as excinfo:
         DeepSeekPlanner()
     message = str(excinfo.value)

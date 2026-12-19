@@ -34,6 +34,7 @@ from services.agent.adapters.macos_exec import (  # noqa: E402
     MacOSExecError,
 )
 from services.agent.orchestrator import Budget  # noqa: E402
+from services.agent.overlay import OverlayClient  # noqa: E402
 from services.agent.real_loop import (  # noqa: E402
     AXVerifier,
     DeepSeekPlanner,
@@ -156,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
         verifier = AXVerifier(app_bundle="com.apple.TextEdit", text_contains=args.text)
         script = textedit_script(args.text)
 
+    overlay = None
     try:
         if args.planner == "deepseek":
             try:
@@ -179,6 +181,11 @@ def main(argv: list[str] | None = None) -> int:
             screenshot_dir=shots_dir,
             include_base64=(args.planner == "deepseek"),
         )
+        try:
+            overlay = OverlayClient(binary=binary_path)
+            overlay.clear_cursors()
+        except Exception as exc:
+            print(f"[overlay] 不可用，跳过虚拟光标: {exc}")
         loop = RealLoop(
             observer=observer,
             planner=planner,
@@ -187,6 +194,7 @@ def main(argv: list[str] | None = None) -> int:
             budget=Budget(max_steps=args.max_steps),
             event_log_path=log_path,
             on_event=_print_event,
+            overlay=overlay,
         )
         print(f"=== Thunder Agent 真实闭环任务 ===")
         print(f"task: {task}")
@@ -195,6 +203,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"log: {log_path}")
         outcome = asyncio.run(loop.run(task, run_id=run_id))
     finally:
+        try:
+            if overlay is not None:
+                overlay.clear_cursors()
+                overlay.close()
+        except Exception:
+            pass
         client.close()
 
     print("\n=== 结果 ===")

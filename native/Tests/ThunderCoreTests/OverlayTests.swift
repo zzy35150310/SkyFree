@@ -53,7 +53,7 @@ final class OverlayTests: XCTestCase {
 
     func testParseRejectsInvalidAnnotations() {
         XCTAssertThrowsError(try OverlayAnnotation.parse(.object(["kind": .string("circle")]))) { error in
-            XCTAssertEqual((error as? OverlayError), .invalidAnnotation("annotation 'kind' must be one of box, arrow, label, dot"))
+            XCTAssertEqual((error as? OverlayError), .invalidAnnotation("annotation 'kind' must be one of box, arrow, label, dot, cursor"))
         }
         XCTAssertThrowsError(try OverlayAnnotation.parse(.object([
             "kind": .string("box"), "x": .number(0), "y": .number(0), "width": .number(0), "height": .number(10)
@@ -130,5 +130,21 @@ final class OverlayTests: XCTestCase {
         XCTAssertGreaterThan(named.blueComponent, 0.8)
         let fallback = OverlayColor.parse("not-a-color")
         XCTAssertEqual(fallback.redComponent, 1.0, accuracy: 0.01)
+    }
+
+    func testCursorAnnotationParse() throws {
+        let value = JSONValue.object([
+            "kind": .string("cursor"),
+            "x": .number(100),
+            "y": .number(200),
+            "label": .string("SkyFree"),
+            "color": .string("cyan")
+        ])
+        let annotation = try OverlayAnnotation.parse(value)
+        XCTAssertEqual(annotation.kind, .cursor)
+        XCTAssertEqual(annotation.x, 100)
+        XCTAssertEqual(annotation.y, 200)
+        XCTAssertEqual(annotation.label, "SkyFree")
+        XCTAssertEqual(annotation.color, "cyan")
     }
 }

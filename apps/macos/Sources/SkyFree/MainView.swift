@@ -5,6 +5,7 @@ import ThunderAgentCore
 struct MainView: View {
     @EnvironmentObject private var vm: MainViewModel
     @State private var showPermissions = false
+    @State private var showAPISettings = false
     @FocusState private var composerFocused: Bool
 
     var body: some View {
@@ -30,6 +31,10 @@ struct MainView: View {
         .preferredColorScheme(nil)
         .popover(isPresented: $showPermissions, arrowEdge: .bottom) {
             PermissionsPopover()
+                .environmentObject(vm)
+        }
+        .popover(isPresented: $showAPISettings, arrowEdge: .bottom) {
+            APISettingsPopover()
                 .environmentObject(vm)
         }
         .animation(.easeInOut(duration: 0.2), value: vm.pendingConfirm)
@@ -111,6 +116,23 @@ struct MainView: View {
             }
             .buttonStyle(.plain)
             .help(L10n.t("查看 macOS 权限状态", "View macOS permission status"))
+
+            Button {
+                showAPISettings.toggle()
+            } label: {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(vm.apiConfigured ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                    Text("API")
+                        .font(.caption.weight(.medium))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("DeepSeek API 设置", "DeepSeek API settings"))
 
             Button {
                 MiniWindowController.shared.show(viewModel: vm)
@@ -585,5 +607,76 @@ private struct PermissionsPopover: View {
         }
         .padding(16)
         .frame(width: 420)
+    }
+}
+
+
+private struct APISettingsPopover: View {
+    @EnvironmentObject private var vm: MainViewModel
+    @State private var key: String = ""
+    @State private var revealed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(L10n.t("DeepSeek API 设置", "DeepSeek API Settings"))
+                    .font(.headline)
+                Spacer()
+                Circle()
+                    .fill(vm.apiConfigured ? Color.green : Color.orange)
+                    .frame(width: 8, height: 8)
+                Text(vm.apiConfigured ? L10n.t("已配置", "Configured") : L10n.t("未配置", "Not configured"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Text(L10n.t("Key 仅保存在本机 ~/Library/Application Support/SkyFree/config.json（权限 600），不会上传。", "The key is stored only locally in ~/Library/Application Support/SkyFree/config.json (mode 600) and never uploaded."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 8) {
+                Group {
+                    if revealed {
+                        TextField("sk-...", text: $key)
+                    } else {
+                        SecureField("sk-...", text: $key)
+                    }
+                }
+                .textFieldStyle(.roundedBorder)
+                Button {
+                    revealed.toggle()
+                } label: {
+                    Image(systemName: revealed ? "eye.slash" : "eye")
+                }
+                .buttonStyle(.borderless)
+            }
+
+            HStack(spacing: 8) {
+                Button(L10n.t("保存", "Save")) {
+                    vm.saveAPIKey(key)
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button(L10n.t("测试连接", "Test")) {
+                    vm.testAPIKey(key)
+                }
+                .disabled(vm.apiTesting)
+
+                if vm.apiTesting { ProgressView().controlSize(.small) }
+
+                Spacer()
+            }
+
+            if !vm.apiStatus.isEmpty {
+                Text(vm.apiStatus)
+                    .font(.caption)
+                    .foregroundStyle(vm.apiConfigured ? .green : .orange)
+            }
+        }
+        .padding(16)
+        .frame(width: 420)
+        .onAppear {
+            if key.isEmpty { key = SkyFreeConfig.deepSeekAPIKey() }
+        }
     }
 }

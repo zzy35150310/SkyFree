@@ -348,7 +348,14 @@ class DeepSeekPlanner:
         if client is not None:
             self.client = client
             return
-        key = api_key if api_key is not None else os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        if api_key is None:
+            try:
+                from .credentials import load_deepseek_api_key
+                key = load_deepseek_api_key()
+            except Exception:
+                key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        else:
+            key = api_key
         if not key:
             message = (
                 "DEEPSEEK_API_KEY 未设置，DeepSeekPlanner 无法调用真实模型。"
@@ -624,6 +631,7 @@ class RealLoop:
         event_log_path: str | Path | None = None,
         on_event: Callable[[dict[str, Any]], None] | None = None,
         max_verify_failures: int = 10,
+        overlay: Any | None = None,
     ) -> None:
         self.observer = observer
         self.planner = planner
@@ -635,6 +643,8 @@ class RealLoop:
         self.max_verify_failures = int(max_verify_failures)
         self.epochs = EpochManager()
         self._token: EpochToken | None = None
+        self.overlay = overlay
+        self._cursor_pos: tuple[float, float] = (640.0, 400.0)
 
     # ---- helpers -----------------------------------------------------------
     def _emit(self, token: EpochToken, type: str, payload: dict[str, Any] | None = None) -> None:
@@ -704,6 +714,70 @@ class RealLoop:
             text=action.get("text") if isinstance(action.get("text"), str) else None,
         )
         return self.policy.evaluate(req)
+
+    @staticmethod
+    def _frame_center(element: dict[str, Any]) -> tuple[float, float] | None:
+        frame = element.get("frame") if isinstance(element, dict) else None
+        if not isinstance(frame, dict):
+            return None
+        x, y = frame.get("x"), frame.get("y")
+        w, h = frame.get("width"), frame.get("height")
+        if all(isinstance(v, (int, float)) for v in (x, y, w, h)) and w > 0 and h > 0:
+            return (float(x) + float(w) / 2.0, float(y) + float(h) / 2.0)
+        return None
+
+    def _cursor_target(
+        self, action: dict[str, Any], observation: Observation
+    ) -> tuple[float, float] | None:
+        kind = str(action.get("type", "")).strip().lower()
+        if kind in ("wait", "open_app"):
+            return None
+        for key_x, key_y in (("x", "y"), ("from_x", "from_y"), ("to_x", "to_y")):
+            x, y = action.get(key_x), action.get(key_y)
+            if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+                return (float(x), float(y))
+        elements = observation.summary.get("elements") or []
+        if kind in ("ax_press", "ax_press", "axpress", "ax_set_value", "axsetvalue"):
+            element_id = action.get("element_id")
+            for element in elements:
+                if isinstance(element, dict) and element.get("id") == element_id:
+                    center = self._frame_center(element)
+                    if center is not None:
+                        return center
+        if kind in ("type", "key", "hotkey"):
+            for element in elements:
+                if isinstance(element, dict) and element.get("focused"):
+                    center = self._frame_center(element)
+                    if center is not None:
+                        return center
+            for element in elements:
+                if isinstance(element, dict) and str(element.get("role")) in ("AXWindow", "AXTextArea", "AXTextField"):
+                    center = self._frame_center(element)
+                    if center is not None:
+                        return center
+        return None
+
+    def _show_cursor(self, action: dict[str, Any], observation: Observation) -> None:
+        if self.overlay is None:
+            return
+        target = self._cursor_target(action, observation)
+        if target is None:
+            return
+        start = self._cursor_pos
+        points = [
+            (start[0] + (target[0] - start[0]) * t / 8.0,
+             start[1] + (target[1] - start[1]) * t / 8.0)
+            for t in range(1, 9)
+        ]
+        try:
+            self.overlay.animate_cursor(
+                points, id="skyfree", duration_ms=180, label="SkyFree", color="cyan"
+            )
+        except Exception:
+            pass
+        self._cursor_pos = target
+        # Let the cursor visually arrive before the action fires.
+        time.sleep(0.20)
 
     def _charge_usage(self, usage: dict[str, Any] | None, *, cost_usd: float = 0.0) -> None:
         if not usage and cost_usd == 0.0:
@@ -966,6 +1040,7 @@ class RealLoop:
                 action_results: list[dict[str, Any]] = []
                 for action in resolved_actions:
                     self._check(token)
+                    self._show_cursor(action, observation)
                     act_started = time.monotonic()
                     result = self.executor.execute(action, epoch=token.epoch)
                     if inspect.isawaitable(result):

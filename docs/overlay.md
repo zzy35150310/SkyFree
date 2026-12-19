@@ -109,3 +109,19 @@ cd native && swift build && swift test
 uv run pytest services/agent/tests/test_overlay.py
 uv run python scripts/overlay_demo.py
 ```
+
+## 虚拟光标（cursor）
+
+用于让用户看到 Agent 正在操作哪里，避免“不知道它在干啥”。
+
+- 标注类型：`kind: "cursor"`（`x`/`y` 全局左上原点，`label` 可选，`color` 可选，默认青色）。
+- 样式：Figma/Linear 风格的圆角箭头 + 白色描边 + 柔和阴影 + 胶囊标签。
+- 原地更新：`overlay_cursor`（`id` 默认 `agent`，可同时显示多个光标）。
+- 动画：`overlay_cursor_animate`（`id`、`points`、`duration_ms`、`label`、`color`），60Hz 插值移动。
+- 清除：`overlay_cursors_clear`。
+- 与动作同步：
+  - 有坐标的动作移动到 (x, y)；
+  - `ax_press` / `ax_set_value` 移动到目标 AX 元素 frame 中心；
+  - `type` / `key` / `hotkey` 移动到焦点元素或 AXWindow 中心；
+  - `open_app` 在 SkyFree 中先移动到 Dock 对应图标，再打开应用；
+  - 动作执行前等待光标动画到达（约 200ms），不会“手没到就先做完”。

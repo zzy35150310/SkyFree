@@ -57,11 +57,16 @@ final class MainViewModel: ObservableObject {
     @Published var pendingConfirm: ConfirmRequest?
     @Published var cost = CostState()
     @Published var modelLabel = "DeepSeek · 本地 FIM"
+    @Published var apiKey: String = ""
+    @Published var apiStatus: String = ""
+    @Published var apiConfigured: Bool = false
+    @Published var apiTesting: Bool = false
 
     private let client: DaemonClient
     private var sidecar: Process?
     private var sidecarBuffer = ""
     private var lastTakeoverNotice: Date?
+    private var cursorPos: (Double, Double) = (640, 400)
 
     init() {
         let binaryURL = DaemonBinaryLocator.resolve()
@@ -78,6 +83,9 @@ final class MainViewModel: ObservableObject {
         client.onEvent = { [weak self] event in
             Task { @MainActor in self?.handle(event) }
         }
+        let existingKey = SkyFreeConfig.deepSeekAPIKey()
+        apiConfigured = !existingKey.isEmpty
+        apiStatus = existingKey.isEmpty ? L10n.t("未配置 API Key", "API key not configured") : L10n.t("已配置 API Key", "API key configured")
         append(.assistant, L10n.t("你好，我是 SkyFree。可以直接告诉我你想让电脑做什么，或者点击下方的建议开始。", "Hi, I am SkyFree. Tell me what you want done on your computer, or pick a suggestion below."))
         client.start()
         refreshPermissions()
@@ -119,6 +127,48 @@ final class MainViewModel: ObservableObject {
 
     func openSettings(_ kind: PermissionKind) {
         PermissionService.openSettings(for: kind)
+    }
+
+    // MARK: - Virtual cursor overlay
+
+    private var screenCenter: (Double, Double) {
+        if let screen = NSScreen.main {
+            return (Double(screen.frame.width) / 2.0, Double(screen.frame.height) / 2.0)
+        }
+        return (640, 400)
+    }
+
+    private func moveCursor(to target: (Double, Double), label: String = "SkyFree") {
+        let start = cursorPos
+        var points: [JSONValue] = []
+        let steps = 6
+        for i in 1...steps {
+            let t = Double(i) / Double(steps)
+            points.append(.object([
+                "x": .number(start.0 + (target.0 - start.0) * t),
+                "y": .number(start.1 + (target.1 - start.1) * t)
+            ]))
+        }
+        let params: JSONValue = .object([
+            "id": .string("skyfree"),
+            "points": .array(points),
+            "duration_ms": .number(220),
+            "label": .string(label),
+            "color": .string("cyan")
+        ])
+        Task { [client] in _ = try? await client.send(RPCRequest(type: "overlay_cursor_animate", params: params)) }
+        cursorPos = target
+    }
+
+    private func clearCursors() {
+        Task { [client] in _ = try? await client.send(RPCRequest(type: "overlay_cursors_clear")) }
+    }
+
+    private func clearCursorsAfterDelay(_ seconds: Double = 1.6) {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            clearCursors()
+        }
     }
 
     // MARK: - Messages
@@ -177,25 +227,89 @@ final class MainViewModel: ObservableObject {
         let actions = DemoTasks.calculatorActions(expression: expression)
         Task {
             do {
-                for (index, action) in actions.enumerated() {
-                    append(.activity, L10n.t("步骤", "Step") + " \(index + 1)/\(actions.count): \(DemoTasks.describe(action))")
+                var step = 0
+                @MainActor func runAction(_ action: JSONValue) async throws {
+                    step += 1
+                    append(.activity, L10n.t("步骤", "Step") + " \(step)/\(actions.count): \(DemoTasks.describe(action))")
                     _ = try await client.exec(action: action)
                 }
-                let snapshot = try await client.send(RPCRequest(type: "ax_snapshot", params: .object(["max_nodes": .number(80)])))
+
+                // 1) Move the visible cursor to the Calculator icon in the Dock, then open it.
+                if let dockCenter = try? await dockIconCenter(titles: ["计算器", "Calculator"]) {
+                    await moveCursorAndWait(to: dockCenter)
+                }
+                try await runAction(actions[0]) // open_app
+                try await runAction(actions[1]) // wait 1200
+
+                // 2) Move the cursor to the actual Calculator window center before typing.
+                let preSnapshot = try await client.send(RPCRequest(type: "ax_snapshot", params: .object(["max_nodes": .number(120)])))
+                if let windowCenter = Self.windowCenter(from: preSnapshot) {
+                    await moveCursorAndWait(to: windowCenter)
+                } else {
+                    await moveCursorAndWait(to: screenCenter)
+                }
+
+                for action in actions.dropFirst(2) {
+                    try await runAction(action)
+                }
+
+                let snapshot = try await client.send(RPCRequest(type: "ax_snapshot", params: .object(["max_nodes": .number(120)])))
                 let expected = Self.expectedResult(for: expression)
                 let texts = Self.collectTexts(from: snapshot)
                 if texts.contains(where: { $0.contains(expected) }) {
                     status = .observing
                     append(.assistant, L10n.t("完成 ✅ 计算器显示 \(expected)，AX 验收通过。", "Done ✅ Calculator shows \(expected); AX verification passed."))
+                    clearCursorsAfterDelay()
                 } else {
                     status = .observing
                     append(.notice, L10n.t("动作已执行，但 AX 未读回预期结果 \(expected)。", "Actions executed, but AX did not read back \(expected)."))
+                    clearCursorsAfterDelay()
                 }
             } catch {
                 status = .paused
                 append(.error, L10n.t("任务失败：", "Task failed: ") + error.localizedDescription)
+                clearCursorsAfterDelay()
             }
         }
+    }
+
+    private func moveCursorAndWait(to target: (Double, Double)) async {
+        moveCursor(to: target)
+        try? await Task.sleep(nanoseconds: 220_000_000)
+    }
+
+    private func dockIconCenter(titles: [String]) async throws -> (Double, Double)? {
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first
+            ?? NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.dock" }) else {
+            return nil
+        }
+        let snapshot = try await client.send(RPCRequest(type: "ax_snapshot", params: .object([
+            "pid": .number(Double(dock.processIdentifier)),
+            "max_nodes": .number(300),
+            "max_depth": .number(6)
+        ])))
+        guard let elements = snapshot["elements"]?.arrayValue else { return nil }
+        for element in elements {
+            guard let title = element["title"]?.stringValue, titles.contains(where: { title.contains($0) }) else { continue }
+            if let center = Self.frameCenter(of: element) { return center }
+        }
+        return nil
+    }
+
+    private static func frameCenter(of element: JSONValue) -> (Double, Double)? {
+        guard let frame = element["frame"],
+              let x = frame["x"]?.doubleValue, let y = frame["y"]?.doubleValue,
+              let w = frame["width"]?.doubleValue, let h = frame["height"]?.doubleValue,
+              w > 0, h > 0 else { return nil }
+        return (x + w / 2.0, y + h / 2.0)
+    }
+
+    private static func windowCenter(from snapshot: JSONValue) -> (Double, Double)? {
+        guard let elements = snapshot["elements"]?.arrayValue else { return nil }
+        for element in elements where element["role"]?.stringValue == "AXWindow" {
+            if let center = frameCenter(of: element) { return center }
+        }
+        return nil
     }
 
     private static func expectedResult(for expression: String) -> String {
@@ -228,7 +342,7 @@ final class MainViewModel: ObservableObject {
             append(.error, L10n.t("未找到仓库目录，无法启动侧车。", "Repo directory not found; cannot start sidecar."))
             return
         }
-        let key = ProcessInfo.processInfo.environment["DEEPSEEK_API_KEY"] ?? ""
+        let key = SkyFreeConfig.deepSeekAPIKey()
         if key.isEmpty {
             append(.notice, L10n.t("未配置 DEEPSEEK_API_KEY，暂时只能运行内置演示任务（试试“计算 12×34”）。", "DEEPSEEK_API_KEY is not set; only built-in demo tasks are available for now (try \"Calculate 12×34\")."))
             append(.assistant, L10n.t("设置 export DEEPSEEK_API_KEY=... 后重新打开本应用，即可用真实模型规划任意任务。", "Set export DEEPSEEK_API_KEY=... and reopen the app to plan arbitrary tasks with the real model."))
@@ -371,6 +485,36 @@ final class MainViewModel: ObservableObject {
                 let guidance = obj["guidance"] as? String
                 self.append(.notice, guidance ?? message)
             }
+        }
+    }
+
+    // MARK: - API key settings
+
+    func saveAPIKey(_ key: String) {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            apiStatus = L10n.t("API Key 不能为空", "API key cannot be empty")
+            return
+        }
+        if SkyFreeConfig.saveDeepSeekAPIKey(trimmed) {
+            apiKey = trimmed
+            apiConfigured = true
+            apiStatus = L10n.t("已保存", "Saved")
+            append(.notice, L10n.t("DeepSeek API Key 已保存到本地配置文件（权限 600）。", "DeepSeek API key saved to local config (mode 600)."))
+        } else {
+            apiStatus = L10n.t("保存失败", "Save failed")
+        }
+    }
+
+    func testAPIKey(_ key: String) {
+        apiTesting = true
+        apiStatus = L10n.t("正在测试连接…", "Testing connection…")
+        Task {
+            let result = await SkyFreeConfig.testDeepSeekKey(key.isEmpty ? SkyFreeConfig.deepSeekAPIKey() : key)
+            apiTesting = false
+            apiStatus = result.message
+            apiConfigured = result.ok || !SkyFreeConfig.deepSeekAPIKey().isEmpty
+            append(result.ok ? .assistant : .notice, result.ok ? L10n.t("DeepSeek API 连接成功 ✅", "DeepSeek API connected ✅") : L10n.t("DeepSeek API 连接失败：", "DeepSeek API connection failed: ") + result.message)
         }
     }
 

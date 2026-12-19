@@ -139,6 +139,7 @@ def test_cli_main_and_deepseek_missing_key(tmp_path, monkeypatch, capsys):
     assert "[observe]" in out and "[plan]" in out and "[done]" in out
 
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.setenv("SKYFREE_DISABLE_CONFIG", "1")
     rc2 = main(["run", "--task", "click", "--backend", "mock", "--provider", "deepseek", "--log", str(log)])
     assert rc2 == 1
     assert "DEEPSEEK_API_KEY" in capsys.readouterr().err
