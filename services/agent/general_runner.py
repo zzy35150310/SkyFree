@@ -49,6 +49,8 @@ def _print_event(event: dict) -> None:
         )
         if video.get("summary"):
             print(f"[video] {video.get('summary')}", flush=True)
+        if payload.get("screenshot_error"):
+            print("[notice] 截图不可用，已切换为仅界面元素(AX)模式", flush=True)
     elif etype == "plan":
         workers = payload.get("worker_reports") or []
         print(

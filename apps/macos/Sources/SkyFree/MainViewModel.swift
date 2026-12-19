@@ -67,6 +67,8 @@ final class MainViewModel: ObservableObject {
     private let client: DaemonClient
     private var sidecar: Process?
     private var sidecarBuffer = ""
+    private var sidecarHadFriendlyError = false
+    private var permissionPrompted = false
     private var lastTakeoverNotice: Date?
     private var cursorPos: (Double, Double) = (640, 400)
 
@@ -100,6 +102,29 @@ final class MainViewModel: ObservableObject {
         if case .running = state {
             refreshPermissions()
             showIdleCursor()
+            ensurePermissions()
+        }
+    }
+
+    private func ensurePermissions() {
+        guard !permissionPrompted else { return }
+        permissionPrompted = true
+        let screen = PermissionService.status(for: .screenRecording)
+        let ax = PermissionService.status(for: .accessibility)
+        if screen != .granted {
+            append(.notice, L10n.t(
+                "还差「屏幕录制」权限：系统设置 → 隐私与安全性 → 屏幕录制，勾选 SkyFree 后重新打开应用。",
+                "Screen Recording permission is missing: enable SkyFree in System Settings → Privacy & Security → Screen Recording, then reopen the app."
+            ))
+            PermissionService.request(.screenRecording) {}
+            PermissionService.openSettings(for: .screenRecording)
+        }
+        if ax != .granted {
+            append(.notice, L10n.t(
+                "还差「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能，勾选 SkyFree（用于模拟点击和输入）。",
+                "Accessibility permission is missing: enable SkyFree in System Settings → Privacy & Security → Accessibility."
+            ))
+            PermissionService.request(.accessibility) {}
         }
     }
 
@@ -374,6 +399,7 @@ final class MainViewModel: ObservableObject {
         }
         status = .executing
         cost.steps += 1
+        sidecarHadFriendlyError = false
         append(.progress, L10n.t("正在调用 DeepSeek 规划并执行…", "Planning and executing with DeepSeek…"))
         let proc = Process()
         let venvPython = root.appendingPathComponent(".venv/bin/python")
@@ -407,8 +433,13 @@ final class MainViewModel: ObservableObject {
                 self?.sidecar = nil
                 if self?.status == .executing {
                     self?.status = finished.terminationStatus == 0 ? .observing : .paused
-                    self?.append(finished.terminationStatus == 0 ? .assistant : .error,
-                                 finished.terminationStatus == 0 ? L10n.t("任务完成。", "Task complete.") : L10n.t("任务退出码 ", "Task exit code ") + "\(finished.terminationStatus)")
+                    if finished.terminationStatus == 0 {
+                        self?.append(.assistant, L10n.t("任务完成。", "Task complete."))
+                    } else if self?.sidecarHadFriendlyError == true {
+                        self?.append(.notice, L10n.t("这次任务没做完，按上面的提示处理后再试一次即可。", "Task did not finish; follow the hint above and try again."))
+                    } else {
+                        self?.append(.error, L10n.t("任务没有顺利完成，可以再试一次或换个说法。", "Task did not finish cleanly; try again or rephrase."))
+                    }
                 }
             }
         }
@@ -426,8 +457,45 @@ final class MainViewModel: ObservableObject {
         while let idx = sidecarBuffer.firstIndex(of: "\n") {
             let line = String(sidecarBuffer[..<idx]).trimmingCharacters(in: .whitespaces)
             sidecarBuffer = String(sidecarBuffer[sidecarBuffer.index(after: idx)...])
-            if !line.isEmpty { append(.activity, line) }
+            guard !line.isEmpty else { continue }
+            if let friendly = Self.friendlySidecarLine(line) {
+                if friendly.isEmpty { continue }
+                append(.notice, friendly)
+                sidecarHadFriendlyError = true
+            } else {
+                append(.activity, line)
+            }
         }
+    }
+
+    /// Turn raw runner error payloads into readable Chinese guidance instead of
+    /// dumping JSON error codes at the user.
+    private static func friendlySidecarLine(_ line: String) -> String? {
+        guard line.hasPrefix("[error]") || line.hasPrefix("[notice]") else { return nil }
+        let lower = line.lowercased()
+        if lower.contains("screen recording") || lower.contains("permission_denied") && lower.contains("captur") {
+            return "需要「屏幕录制」权限：系统设置 → 隐私与安全性 → 屏幕录制，勾选 SkyFree 后重新打开应用。"
+        }
+        if lower.contains("accessibility") || lower.contains("not allowed to send") || lower.contains("assistive") {
+            return "需要「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能，勾选 SkyFree 后重新打开应用。"
+        }
+        if lower.contains("permission_denied") || lower.contains("not granted") || lower.contains("unauthorized") {
+            return "系统权限不足，请检查「权限」按钮里的授权状态。"
+        }
+        if lower.contains("insufficient balance") || lower.contains("402") {
+            return "DeepSeek 账户余额不足，已尝试切换到本机 Ollama。"
+        }
+        if line.hasPrefix("[notice]") {
+            return line.replacingOccurrences(of: "[notice] ", with: "")
+        }
+        if lower.contains("invalid api key") || lower.contains("401") {
+            return "API Key 无效或已过期，请检查右上角 API 设置。"
+        }
+        if line.hasPrefix("[error]") {
+            // Unknown raw error: hide the JSON/code blob behind a generic hint.
+            return "执行过程中遇到错误，详情可查看活动日志。"
+        }
+        return nil
     }
 
     private func repoRoot() -> URL? {

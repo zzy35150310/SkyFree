@@ -165,6 +165,7 @@ class Observation:
     ax_error: str | None = None
     video: dict[str, Any] | None = None
     video_strip_path: str | None = None
+    screenshot_error: str | None = None
 
     def to_event_dict(self) -> dict[str, Any]:
         video_brief = None
@@ -182,6 +183,7 @@ class Observation:
             "height": self.height,
             "ax_summary": self.summary,
             "ax_error": self.ax_error,
+            "screenshot_error": self.screenshot_error,
             "video": video_brief,
             "elapsed_ms": round(self.elapsed_ms, 2),
         }
@@ -237,16 +239,31 @@ class RealObserver:
         kwargs: dict[str, Any] = {"include_base64": self.include_base64}
         if path is not None:
             kwargs["save_path"] = path
+        screenshot_error: str | None = None
         try:
             image = self.screen.capture(**kwargs)
         except TypeError:
             # Minimal fake screen backends may only implement capture().
-            image = self.screen.capture()
-        last = getattr(self.screen, "last_result", None) or {}
-        saved_path = last.get("path") or (str(path) if path is not None else None)
-        width = int(getattr(image, "width", 0) or last.get("width") or 0)
-        height = int(getattr(image, "height", 0) or last.get("height") or 0)
-        b64 = last.get("base64") if self.include_base64 else None
+            try:
+                image = self.screen.capture()
+            except Exception as exc:  # noqa: BLE001 - degrade to AX-only observation
+                image = None
+                screenshot_error = f"{type(exc).__name__}: {exc}"
+        except Exception as exc:  # noqa: BLE001 - permission denied / display unavailable
+            image = None
+            screenshot_error = f"{type(exc).__name__}: {exc}"
+        if screenshot_error is not None:
+            last: dict[str, Any] = {}
+            saved_path = None
+            width = 0
+            height = 0
+            b64 = None
+        else:
+            last = getattr(self.screen, "last_result", None) or {}
+            saved_path = last.get("path") or (str(path) if path is not None else None)
+            width = int(getattr(image, "width", 0) or last.get("width") or 0)
+            height = int(getattr(image, "height", 0) or last.get("height") or 0)
+            b64 = last.get("base64") if self.include_base64 else None
         snapshot, ax_error = self._snapshot()
         summary = summarize_ax(snapshot, max_elements=self.max_elements)
         video_digest: dict[str, Any] | None = None
@@ -275,6 +292,7 @@ class RealObserver:
             ax_error=ax_error,
             video=video_digest,
             video_strip_path=str(video_strip_path) if video_strip_path else None,
+            screenshot_error=screenshot_error,
         )
 
 
@@ -614,6 +632,11 @@ class DeepSeekPlanner:
             "ax_summary": _trim_ax_summary(observation.summary, 14) if ollama else observation.summary,
             "history": history[-1:] if ollama else history[-3:],
         }
+        if observation.screenshot_error:
+            payload["screenshot_error"] = (
+                "截图不可用（通常是屏幕录制权限未开启或屏幕不可捕获），请仅依据 AX 界面元素继续操作"
+                if not ollama else "截图不可用，仅按 AX 元素操作"
+            )
         if observation.video:
             video_text = observation.video.get("summary")
             if ollama and isinstance(video_text, str):
