@@ -399,12 +399,42 @@ private final class OverlayView: NSView {
 
     private func drawCursor(at tip: CGPoint, color: NSColor, label: String?, fontSize: Double) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        // Figma/Linear-style pointer: rounded arrow, colored fill, white outline, soft shadow.
-        let scale: CGFloat = 1.55
+        let base = color.usingColorSpace(.sRGB) ?? color
+        let bright = Self.blend(base, with: .white, amount: 0.38)
+        let deep = Self.blend(base, with: .black, amount: 0.22)
+
+        // Doubao / Trae-style simulator cursor: large rounded arrow with a cyan-blue
+        // gradient fill, crisp white rim, soft outer glow and a floating name pill.
+        let scale: CGFloat = 1.9
         func p(_ dx: CGFloat, _ dy: CGFloat) -> CGPoint {
             // Screen-style offsets (positive dy = downward) -> AppKit (positive y = upward).
             CGPoint(x: tip.x + dx * scale, y: tip.y - dy * scale)
         }
+        let tipPoint = p(0, 0)
+        let tailPoint = p(12.2, 19.2)
+
+        // 1) Soft outer glow so the cursor stays visible on both dark and light windows.
+        //    The glow is static (painted every frame) so it also reads as "lit up".
+        let haloCenter = CGPoint(x: tip.x + 6.0 * scale, y: tip.y - 8.5 * scale)
+        let haloRadius: CGFloat = 30 * scale * 0.62
+        let glowColors = [
+            base.withAlphaComponent(0.55).cgColor,
+            bright.withAlphaComponent(0.26).cgColor,
+            base.withAlphaComponent(0.0).cgColor
+        ] as CFArray
+        if let glowSpace = CGColorSpace(name: CGColorSpace.sRGB),
+           let glow = CGGradient(colorsSpace: glowSpace, colors: glowColors, locations: [0.0, 0.45, 1.0]) {
+            context.saveGState()
+            context.drawRadialGradient(
+                glow,
+                startCenter: haloCenter, startRadius: 0,
+                endCenter: haloCenter, endRadius: haloRadius,
+                options: [.drawsAfterEndLocation]
+            )
+            context.restoreGState()
+        }
+
+        // 2) Arrow silhouette.
         let path = CGMutablePath()
         path.move(to: p(0, 0))
         path.addLine(to: p(0, 16.5))
@@ -415,27 +445,52 @@ private final class OverlayView: NSView {
         path.addLine(to: p(12.2, 11.8))
         path.closeSubpath()
 
+        // 3) Drop shadow under the arrow.
         context.saveGState()
-        context.setShadow(offset: CGSize(width: 0, height: -2.5), blur: 7, color: NSColor.black.withAlphaComponent(0.45).cgColor)
-        context.setFillColor(color.cgColor)
+        context.setShadow(offset: CGSize(width: 0, height: -3.0), blur: 9, color: NSColor.black.withAlphaComponent(0.55).cgColor)
+        context.setFillColor(deep.cgColor)
         context.addPath(path)
         context.fillPath()
         context.restoreGState()
 
-        context.setStrokeColor(NSColor.white.withAlphaComponent(0.96).cgColor)
-        context.setLineWidth(2.2)
+        // 4) Gradient fill (bright at the tip, deeper toward the tail).
+        context.saveGState()
+        context.addPath(path)
+        context.clip()
+        if let space = CGColorSpace(name: CGColorSpace.sRGB),
+           let fill = CGGradient(
+               colorsSpace: space,
+               colors: [bright.cgColor, base.cgColor, deep.cgColor] as CFArray,
+               locations: [0.0, 0.55, 1.0]
+           ) {
+            context.drawLinearGradient(fill, start: tipPoint, end: tailPoint, options: [])
+        } else {
+            context.setFillColor(base.cgColor)
+            context.fill(CGRect(x: tip.x - 2, y: tip.y - 40, width: 40, height: 44))
+        }
+        context.restoreGState()
+
+        // 5) Crisp white rim.
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.98).cgColor)
+        context.setLineWidth(2.8)
         context.setLineJoin(.round)
         context.setLineCap(.round)
         context.addPath(path)
         context.strokePath()
 
-        // Subtle highlight along the left edge for a glassy look.
+        // 6) Glassy highlight along the leading edge.
         context.saveGState()
-        context.setStrokeColor(NSColor.white.withAlphaComponent(0.55).cgColor)
-        context.setLineWidth(1.0)
-        context.move(to: p(1.5, 2.5))
-        context.addLine(to: p(1.5, 11.5))
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.72).cgColor)
+        context.setLineWidth(1.2)
+        context.move(to: p(2.2, 2.6))
+        context.addLine(to: p(2.2, 11.8))
         context.strokePath()
+        context.restoreGState()
+
+        // 7) Bright tip sparkle.
+        context.saveGState()
+        context.setFillColor(NSColor.white.withAlphaComponent(0.95).cgColor)
+        context.fillEllipse(in: CGRect(x: tipPoint.x - 2.0, y: tipPoint.y - 2.0, width: 4.0, height: 4.0))
         context.restoreGState()
 
         if let label, !label.isEmpty {
@@ -443,36 +498,89 @@ private final class OverlayView: NSView {
         }
     }
 
+    private static func blend(_ color: NSColor, with other: NSColor, amount: CGFloat) -> NSColor {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        let o = other.usingColorSpace(.sRGB) ?? other
+        let t = max(0, min(1, amount))
+        return NSColor(
+            srgbRed: c.redComponent * (1 - t) + o.redComponent * t,
+            green: c.greenComponent * (1 - t) + o.greenComponent * t,
+            blue: c.blueComponent * (1 - t) + o.blueComponent * t,
+            alpha: c.alphaComponent
+        )
+    }
+
     private func drawCursorLabel(_ text: String, tip: CGPoint, color: NSColor, fontSize: Double) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        let font = NSFont.systemFont(ofSize: CGFloat(fontSize), weight: .semibold)
+        let base = color.usingColorSpace(.sRGB) ?? color
+        let bright = Self.blend(base, with: .white, amount: 0.22)
+        let deep = Self.blend(base, with: .black, amount: 0.18)
+        let font = NSFont.systemFont(ofSize: CGFloat(max(fontSize, 13)), weight: .semibold)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: NSColor.white
         ]
         let attributed = NSAttributedString(string: text, attributes: attributes)
         let textSize = attributed.size()
-        let padding = CGSize(width: 9, height: 5)
-        let size = CGSize(width: textSize.width + padding.width * 2, height: textSize.height + padding.height * 2)
+        let dotSize: CGFloat = 7
+        let dotGap: CGFloat = 6
+        let padding = CGSize(width: 11, height: 6)
+        let size = CGSize(
+            width: textSize.width + padding.width * 2 + dotSize + dotGap,
+            height: max(textSize.height, 16) + padding.height * 2
+        )
         // Place the pill below-right of the pointer tip (screen space), convert to AppKit.
         let rect = CGRect(
-            x: tip.x + 14,
-            y: tip.y - 22 - size.height,
+            x: tip.x + 18,
+            y: tip.y - 28 - size.height,
             width: size.width,
             height: size.height
         )
         let pill = CGPath(roundedRect: rect, cornerWidth: size.height / 2, cornerHeight: size.height / 2, transform: nil)
+
+        // Glow + drop shadow behind the pill.
         context.saveGState()
-        context.setShadow(offset: CGSize(width: 0, height: -1.5), blur: 5, color: NSColor.black.withAlphaComponent(0.35).cgColor)
-        context.setFillColor(color.withAlphaComponent(0.95).cgColor)
+        context.setShadow(offset: CGSize(width: 0, height: -2.0), blur: 8, color: base.withAlphaComponent(0.45).cgColor)
+        context.setFillColor(deep.cgColor)
         context.addPath(pill)
         context.fillPath()
         context.restoreGState()
-        context.setStrokeColor(NSColor.white.withAlphaComponent(0.85).cgColor)
-        context.setLineWidth(1.0)
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: -1.5), blur: 4, color: NSColor.black.withAlphaComponent(0.35).cgColor)
+        context.addPath(pill)
+        context.clip()
+        if let space = CGColorSpace(name: CGColorSpace.sRGB),
+           let fill = CGGradient(
+               colorsSpace: space,
+               colors: [bright.withAlphaComponent(0.98).cgColor, base.withAlphaComponent(0.98).cgColor, deep.withAlphaComponent(0.98).cgColor] as CFArray,
+               locations: [0.0, 0.5, 1.0]
+           ) {
+            context.drawLinearGradient(fill, start: CGPoint(x: rect.minX, y: rect.maxY), end: CGPoint(x: rect.maxX, y: rect.minY), options: [])
+        } else {
+            context.setFillColor(base.withAlphaComponent(0.96).cgColor)
+            context.fill(rect)
+        }
+        context.restoreGState()
+
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.9).cgColor)
+        context.setLineWidth(1.3)
         context.addPath(pill)
         context.strokePath()
-        attributed.draw(at: CGPoint(x: rect.minX + padding.width, y: rect.minY + padding.height))
+
+        // Status dot.
+        let dotRect = CGRect(
+            x: rect.minX + padding.width,
+            y: rect.midY - dotSize / 2,
+            width: dotSize,
+            height: dotSize
+        )
+        context.setFillColor(NSColor.white.withAlphaComponent(0.96).cgColor)
+        context.fillEllipse(in: dotRect)
+
+        attributed.draw(at: CGPoint(
+            x: dotRect.maxX + dotGap,
+            y: rect.midY - textSize.height / 2
+        ))
     }
 
     private func drawLabel(_ text: String, topLeft: CGPoint, color: NSColor, fontSize: Double) {
