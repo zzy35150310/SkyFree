@@ -37,4 +37,5 @@ uv run python scripts/permissions_check.py # macOS 权限自检
 - 屏幕标注：`overlay_show` / `overlay_clear` 原生透明叠加层（框/箭头/标签/点），`docs/overlay.md`
 - 真实语音：`say` TTS（Tingting）+ `thunder-voice`（Speech framework 文件/麦克风 ASR），`docs/voice-real.md`
 - 菜单栏 App：已接通真实 daemon（ping/权限/演示任务/确认卡片占位），`--selftest` 通过，`docs/menubar.md`
-- 打包：`./scripts/build_dmg.sh` 生成 `dist/ThunderAgent-0.1.0.dmg`（adhoc 签名）
+- 独立主窗口 App **SkyFree**：液态玻璃模糊背景、对话式界面、小窗模式（⌘⇧M）、中/英切换；`docs/ui.md`
+- 打包：`./scripts/build_dmg.sh` 生成 `dist/SkyFree.app` 与 `dist/SkyFree-0.1.0.dmg`（adhoc 签名）

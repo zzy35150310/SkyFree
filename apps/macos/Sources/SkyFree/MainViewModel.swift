@@ -1,0 +1,440 @@
+import AppKit
+import Combine
+import Foundation
+import ThunderAgentCore
+
+enum UIStatus: String, Sendable {
+    case idle
+    case observing
+    case executing
+    case listening
+    case paused
+
+    var title: String {
+        switch self {
+        case .idle: return L10n.t("空闲", "Idle")
+        case .observing: return L10n.t("观察中", "Observing")
+        case .executing: return L10n.t("执行中", "Working")
+        case .listening: return L10n.t("聆听中", "Listening")
+        case .paused: return L10n.t("已暂停", "Paused")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .idle: return "bolt.circle.fill"
+        case .observing: return "eye.circle.fill"
+        case .executing: return "gearshape.2.fill"
+        case .listening: return "waveform.circle.fill"
+        case .paused: return "pause.circle.fill"
+        }
+    }
+}
+
+enum ChatRole: Sendable {
+    case user
+    case assistant
+    case progress
+    case activity
+    case notice
+    case error
+}
+
+struct ChatMessage: Identifiable, Equatable, Sendable {
+    let id = UUID()
+    let role: ChatRole
+    let text: String
+    let time: Date = Date()
+}
+
+@MainActor
+final class MainViewModel: ObservableObject {
+    @Published var status: UIStatus = .idle
+    @Published var connectionState: DaemonConnectionState = .stopped
+    @Published var permissionStatuses: [PermissionKind: PermissionStatus] = [:]
+    @Published var messages: [ChatMessage] = []
+    @Published var inputText: String = ""
+    @Published var pendingConfirm: ConfirmRequest?
+    @Published var cost = CostState()
+    @Published var modelLabel = "DeepSeek · 本地 FIM"
+
+    private let client: DaemonClient
+    private var sidecar: Process?
+    private var sidecarBuffer = ""
+    private var lastTakeoverNotice: Date?
+
+    init() {
+        let binaryURL = DaemonBinaryLocator.resolve()
+        client = DaemonClient(configuration: DaemonClientConfiguration(binaryURL: binaryURL))
+        client.onConnectionState = { [weak self] state in
+            Task { @MainActor in self?.handleConnection(state) }
+        }
+        client.onLog = { [weak self] line in
+            Task { @MainActor in
+                guard line.contains("失败") || line.contains("未找到") else { return }
+                self?.append(.notice, line)
+            }
+        }
+        client.onEvent = { [weak self] event in
+            Task { @MainActor in self?.handle(event) }
+        }
+        append(.assistant, L10n.t("你好，我是 SkyFree。可以直接告诉我你想让电脑做什么，或者点击下方的建议开始。", "Hi, I am SkyFree. Tell me what you want done on your computer, or pick a suggestion below."))
+        client.start()
+        refreshPermissions()
+    }
+
+    // MARK: - Connection / permissions
+
+    private func handleConnection(_ state: DaemonConnectionState) {
+        connectionState = state
+        if case .running = state {
+            refreshPermissions()
+        }
+    }
+
+    func refreshPermissions() {
+        Task {
+            do {
+                let snapshot = try await client.fetchPermissions(request: false)
+                var next: [PermissionKind: PermissionStatus] = [:]
+                for kind in PermissionKind.allCases { next[kind] = snapshot[kind] }
+                permissionStatuses = next
+            } catch {
+                var next: [PermissionKind: PermissionStatus] = [:]
+                for kind in PermissionKind.allCases { next[kind] = PermissionService.status(for: kind) }
+                permissionStatuses = next
+            }
+        }
+    }
+
+    func requestPermission(_ kind: PermissionKind) {
+        Task {
+            _ = try? await client.fetchPermissions(request: true)
+            refreshPermissions()
+        }
+        PermissionService.request(kind) { [weak self] in
+            Task { @MainActor in self?.refreshPermissions() }
+        }
+    }
+
+    func openSettings(_ kind: PermissionKind) {
+        PermissionService.openSettings(for: kind)
+    }
+
+    // MARK: - Messages
+
+    func append(_ role: ChatRole, _ text: String) {
+        messages.append(ChatMessage(role: role, text: text))
+        if messages.count > 300 {
+            messages.removeFirst(messages.count - 300)
+        }
+    }
+
+    // MARK: - Composer
+
+    func submit() {
+        let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        inputText = ""
+        append(.user, text)
+        runTask(text)
+    }
+
+    func submitSuggestion(_ text: String) {
+        inputText = text
+        submit()
+    }
+
+    private func runTask(_ text: String) {
+        let lower = text.lowercased()
+        if lower.contains("发送") || lower.contains("邮件") || lower.contains("send") {
+            presentConfirm(ConfirmRequest(
+                actionSummary: "发送邮件并附带本地文件",
+                inputText: "收件人: finance@example.com\n附件: ~/Documents/2026-Q4-报表.xlsx\n正文: 请查收本季度报表。",
+                risk: "高风险"
+            ))
+            return
+        }
+        if lower.contains("12*34") || lower.contains("12×34") || lower.contains("计算") || lower.contains("calculator") {
+            runCalculatorTask(expression: "12*34")
+            return
+        }
+        if lower.contains("56*78") || lower.contains("56×78") {
+            runCalculatorTask(expression: "56*78")
+            return
+        }
+        runSidecarTask(text)
+    }
+
+    private func runCalculatorTask(expression: String) {
+        guard status != .executing else {
+            append(.notice, L10n.t("已有任务在执行中，请先停止。", "A task is already running; stop it first."))
+            return
+        }
+        status = .executing
+        cost.steps += 1
+        append(.progress, L10n.t("正在打开计算器并输入 \(expression)…", "Opening Calculator and typing \(expression)…"))
+        let actions = DemoTasks.calculatorActions(expression: expression)
+        Task {
+            do {
+                for (index, action) in actions.enumerated() {
+                    append(.activity, L10n.t("步骤", "Step") + " \(index + 1)/\(actions.count): \(DemoTasks.describe(action))")
+                    _ = try await client.exec(action: action)
+                }
+                let snapshot = try await client.send(RPCRequest(type: "ax_snapshot", params: .object(["max_nodes": .number(80)])))
+                let expected = Self.expectedResult(for: expression)
+                let texts = Self.collectTexts(from: snapshot)
+                if texts.contains(where: { $0.contains(expected) }) {
+                    status = .observing
+                    append(.assistant, L10n.t("完成 ✅ 计算器显示 \(expected)，AX 验收通过。", "Done ✅ Calculator shows \(expected); AX verification passed."))
+                } else {
+                    status = .observing
+                    append(.notice, L10n.t("动作已执行，但 AX 未读回预期结果 \(expected)。", "Actions executed, but AX did not read back \(expected)."))
+                }
+            } catch {
+                status = .paused
+                append(.error, L10n.t("任务失败：", "Task failed: ") + error.localizedDescription)
+            }
+        }
+    }
+
+    private static func expectedResult(for expression: String) -> String {
+        let parts = expression.replacingOccurrences(of: "×", with: "*").split(separator: "*")
+        if parts.count == 2, let a = Int(parts[0]), let b = Int(parts[1]) {
+            return String(a * b)
+        }
+        return "408"
+    }
+
+    private static func collectTexts(from snapshot: JSONValue) -> [String] {
+        var out: [String] = []
+        if let elements = snapshot["elements"]?.arrayValue {
+            for element in elements {
+                if let value = element["value"]?.stringValue { out.append(value) }
+                if let title = element["title"]?.stringValue { out.append(title) }
+            }
+        }
+        return out
+    }
+
+    // MARK: - Python sidecar (arbitrary tasks via DeepSeek)
+
+    private func runSidecarTask(_ text: String) {
+        guard status != .executing else {
+            append(.notice, L10n.t("已有任务在执行中，请先停止。", "A task is already running; stop it first."))
+            return
+        }
+        guard let root = repoRoot() else {
+            append(.error, L10n.t("未找到仓库目录，无法启动侧车。", "Repo directory not found; cannot start sidecar."))
+            return
+        }
+        let key = ProcessInfo.processInfo.environment["DEEPSEEK_API_KEY"] ?? ""
+        if key.isEmpty {
+            append(.notice, L10n.t("未配置 DEEPSEEK_API_KEY，暂时只能运行内置演示任务（试试“计算 12×34”）。", "DEEPSEEK_API_KEY is not set; only built-in demo tasks are available for now (try \"Calculate 12×34\")."))
+            append(.assistant, L10n.t("设置 export DEEPSEEK_API_KEY=... 后重新打开本应用，即可用真实模型规划任意任务。", "Set export DEEPSEEK_API_KEY=... and reopen the app to plan arbitrary tasks with the real model."))
+            return
+        }
+        status = .executing
+        cost.steps += 1
+        append(.progress, L10n.t("正在调用 DeepSeek 规划并执行…", "Planning and executing with DeepSeek…"))
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        proc.arguments = [
+            "uv", "run", "python", "-m", "services.agent.cli", "run",
+            "--task", text, "--backend", "native", "--provider", "deepseek"
+        ]
+        proc.currentDirectoryURL = root
+        var env = ProcessInfo.processInfo.environment
+        env["DEEPSEEK_API_KEY"] = key
+        proc.environment = env
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+        sidecarBuffer = ""
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) else { return }
+            Task { @MainActor in self?.consumeSidecar(chunk) }
+        }
+        proc.terminationHandler = { [weak self] finished in
+            Task { @MainActor in
+                self?.sidecar = nil
+                if self?.status == .executing {
+                    self?.status = finished.terminationStatus == 0 ? .observing : .paused
+                    self?.append(finished.terminationStatus == 0 ? .assistant : .error,
+                                 finished.terminationStatus == 0 ? L10n.t("任务完成。", "Task complete.") : L10n.t("任务退出码 ", "Task exit code ") + "\(finished.terminationStatus)")
+                }
+            }
+        }
+        do {
+            try proc.run()
+            sidecar = proc
+        } catch {
+            status = .paused
+            append(.error, L10n.t("无法启动侧车：", "Failed to start sidecar: ") + error.localizedDescription)
+        }
+    }
+
+    private func consumeSidecar(_ chunk: String) {
+        sidecarBuffer += chunk
+        while let idx = sidecarBuffer.firstIndex(of: "\n") {
+            let line = String(sidecarBuffer[..<idx]).trimmingCharacters(in: .whitespaces)
+            sidecarBuffer = String(sidecarBuffer[sidecarBuffer.index(after: idx)...])
+            if !line.isEmpty { append(.activity, line) }
+        }
+    }
+
+    private func repoRoot() -> URL? {
+        if let env = ProcessInfo.processInfo.environment["THUNDER_REPO_ROOT"], !env.isEmpty {
+            return URL(fileURLWithPath: env)
+        }
+        var roots: [URL] = [URL(fileURLWithPath: FileManager.default.currentDirectoryPath)]
+        if let exe = Bundle.main.executableURL {
+            roots.append(exe.deletingLastPathComponent())
+        }
+        if let resource = Bundle.main.resourceURL {
+            roots.append(resource)
+        }
+        for root in roots {
+            var cursor = root.standardizedFileURL
+            for _ in 0..<10 {
+                if FileManager.default.fileExists(atPath: cursor.appendingPathComponent("services/agent/cli.py").path) {
+                    return cursor
+                }
+                let parent = cursor.deletingLastPathComponent()
+                if parent.path == cursor.path { break }
+                cursor = parent
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Voice (hold to speak)
+
+    func beginListening() {
+        guard status != .executing else { return }
+        status = .listening
+        append(.notice, L10n.t("正在聆听… 松开按钮结束。", "Listening… release to finish."))
+    }
+
+    func endListening() {
+        guard status == .listening else { return }
+        status = .observing
+        var candidates: [URL] = []
+        if let root = repoRoot() {
+            candidates.append(root.appendingPathComponent("native/.build/debug/thunder-voice"))
+            candidates.append(root.appendingPathComponent("native/.build/release/thunder-voice"))
+        }
+        if let resource = Bundle.main.resourceURL {
+            candidates.append(resource.appendingPathComponent("thunder-voice"))
+        }
+        guard let voiceBinary = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
+            append(.notice, L10n.t("未找到 thunder-voice，请先 cd native && swift build。", "thunder-voice not found; run cd native && swift build first."))
+            return
+        }
+        append(.progress, L10n.t("正在识别语音…", "Transcribing voice…"))
+        let proc = Process()
+        proc.executableURL = voiceBinary
+        proc.arguments = ["listen", "--seconds", "3", "--json"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            Task { @MainActor in
+                self?.consumeVoiceResult(text)
+            }
+        }
+        do {
+            try proc.run()
+        } catch {
+            append(.error, L10n.t("语音识别启动失败：", "Voice recognition failed: ") + error.localizedDescription)
+        }
+    }
+
+    private var voiceHandled = false
+
+    private func consumeVoiceResult(_ text: String) {
+        if voiceHandled { return }
+        guard let data = text.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        voiceHandled = true
+        Task { @MainActor in
+            self.voiceHandled = false
+            if let ok = obj["ok"] as? Bool, ok,
+               let transcript = obj["text"] as? String, !transcript.isEmpty {
+                self.append(.user, "（语音）\(transcript)")
+                self.runTask(transcript)
+            } else {
+                let message = obj["message"] as? String ?? "未识别到语音"
+                let guidance = obj["guidance"] as? String
+                self.append(.notice, guidance ?? message)
+            }
+        }
+    }
+
+    // MARK: - Stop / pause
+
+    func stop() {
+        if let proc = sidecar, proc.isRunning {
+            proc.terminate()
+        }
+        sidecar = nil
+        pendingConfirm = nil
+        status = .paused
+        append(.notice, L10n.t("已停止。", "Stopped."))
+        Task { [client] in _ = try? await client.cancel() }
+    }
+
+    func togglePause() {
+        if status == .paused {
+            status = .observing
+            append(.notice, L10n.t("已继续。", "Resumed."))
+        } else {
+            status = .paused
+            append(.notice, L10n.t("已暂停。", "Paused."))
+            Task { [client] in _ = try? await client.cancel() }
+        }
+    }
+
+    // MARK: - Confirmation
+
+    func presentConfirm(_ request: ConfirmRequest) {
+        pendingConfirm = request
+        status = .paused
+    }
+
+    func resolveConfirm(allow: Bool) {
+        guard let request = pendingConfirm else { return }
+        pendingConfirm = nil
+        status = allow ? .observing : .idle
+        append(.assistant, allow ? L10n.t("已允许一次：", "Allowed once: ") + request.actionSummary : L10n.t("已拒绝：", "Declined: ") + request.actionSummary)
+    }
+
+    // MARK: - Events
+
+    private func handle(_ event: DaemonEvent) {
+        switch event.event {
+        case "permission_changed":
+            if let snapshot = PermissionSnapshot.parse(event.data?["permissions"]) {
+                var next: [PermissionKind: PermissionStatus] = [:]
+                for kind in PermissionKind.allCases { next[kind] = snapshot[kind] }
+                permissionStatuses = next
+            }
+        case "user_takeover":
+            guard status == .executing || status == .observing else { return }
+            let now = Date()
+            if let last = lastTakeoverNotice, now.timeIntervalSince(last) < 3 { return }
+            lastTakeoverNotice = now
+            status = .paused
+            append(.notice, L10n.t("检测到用户接管，已暂停。", "User takeover detected; paused."))
+        case "hotkey":
+            let id = event.data?["id"]?.stringValue ?? ""
+            if id == "thunder.stop" { stop() }
+            if id == "thunder.pause" { togglePause() }
+        default:
+            break
+        }
+    }
+}

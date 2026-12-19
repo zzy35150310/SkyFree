@@ -262,6 +262,14 @@ public enum DaemonBinaryLocator {
             candidates.append(URL(fileURLWithPath: (override as NSString).expandingTildeInPath))
         }
 
+        if let resourceURL = Bundle.main.resourceURL {
+            candidates.append(resourceURL.appendingPathComponent(executableName))
+        }
+        if let executableURL {
+            let contents = executableURL.deletingLastPathComponent().deletingLastPathComponent()
+            candidates.append(contents.appendingPathComponent("Resources/\(executableName)"))
+        }
+
         var roots: [URL] = [currentDirectory]
         if let executableURL {
             roots.append(executableURL.deletingLastPathComponent())

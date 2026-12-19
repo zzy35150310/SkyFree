@@ -7,6 +7,7 @@ let package = Package(
         .macOS(.v14)
     ],
     products: [
+        .executable(name: "SkyFree", targets: ["SkyFree"]),
         .executable(name: "ThunderAgentMenuBar", targets: ["ThunderAgentMenuBar"]),
         .library(name: "ThunderAgentCore", targets: ["ThunderAgentCore"])
     ],
@@ -14,6 +15,11 @@ let package = Package(
         .target(
             name: "ThunderAgentCore",
             path: "Sources/ThunderAgentCore"
+        ),
+        .executableTarget(
+            name: "SkyFree",
+            dependencies: ["ThunderAgentCore"],
+            path: "Sources/SkyFree"
         ),
         .executableTarget(
             name: "ThunderAgentMenuBar",

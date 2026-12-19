@@ -2,9 +2,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_NAME="ThunderAgent"
-EXECUTABLE="ThunderAgentMenuBar"
-BUNDLE_ID="com.thunderagent.menubar"
+APP_NAME="SkyFree"
+EXECUTABLE="SkyFree"
+BUNDLE_ID="com.skyfree.app"
 VERSION="${VERSION:-0.1.0}"
 DIST_DIR="$ROOT/dist"
 APP_DIR="$DIST_DIR/$APP_NAME.app"
@@ -19,8 +19,8 @@ cleanup() {
 trap cleanup EXIT
 
 echo "[build_dmg] 构建 Swift 可执行文件（release）..."
-swift build --package-path "$ROOT/apps/macos" -c release
-BIN_PATH="$(swift build --package-path "$ROOT/apps/macos" -c release --show-bin-path)/$EXECUTABLE"
+swift build --package-path "$ROOT/apps/macos" -c release --product "$EXECUTABLE"
+BIN_PATH="$(swift build --package-path "$ROOT/apps/macos" -c release --product "$EXECUTABLE" --show-bin-path)/$EXECUTABLE"
 
 if [ ! -f "$BIN_PATH" ]; then
     echo "[build_dmg] 未找到可执行文件: $BIN_PATH" >&2
@@ -33,6 +33,16 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/$EXECUTABLE"
 chmod +x "$APP_DIR/Contents/MacOS/$EXECUTABLE"
 
+echo "[build_dmg] 构建并打包原生守护进程..."
+swift build --package-path "$ROOT/native" -c release --product thunder-agentd
+NATIVE_BIN="$(swift build --package-path "$ROOT/native" -c release --product thunder-agentd --show-bin-path)/thunder-agentd"
+cp "$NATIVE_BIN" "$APP_DIR/Contents/Resources/thunder-agentd"
+chmod +x "$APP_DIR/Contents/Resources/thunder-agentd"
+if [ -f "$(swift build --package-path "$ROOT/native" -c release --show-bin-path)/thunder-voice" ]; then
+    cp "$(swift build --package-path "$ROOT/native" -c release --show-bin-path)/thunder-voice" "$APP_DIR/Contents/Resources/thunder-voice"
+    chmod +x "$APP_DIR/Contents/Resources/thunder-voice"
+fi
+
 cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -41,7 +51,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
     <key>CFBundleDevelopmentRegion</key>
     <string>zh_CN</string>
     <key>CFBundleDisplayName</key>
-    <string>Thunder Agent</string>
+    <string>SkyFree</string>
     <key>CFBundleExecutable</key>
     <string>$EXECUTABLE</string>
     <key>CFBundleIdentifier</key>
@@ -59,23 +69,23 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
-    <true/>
+    <false/>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <key>NSAccessibilityUsageDescription</key>
-    <string>Thunder Agent 需要辅助功能权限来读取界面元素并发送点击与键盘事件。</string>
+    <string>SkyFree 需要辅助功能权限来读取界面元素并发送点击与键盘事件。</string>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>Thunder Agent 需要屏幕录制权限来捕获屏幕帧并执行本地帧差分。</string>
+    <string>SkyFree 需要屏幕录制权限来捕获屏幕帧并执行本地帧差分。</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Thunder Agent 需要使用麦克风来接收语音指令（可选）。</string>
+    <string>SkyFree 需要使用麦克风来接收语音指令（可选）。</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Thunder Agent 需要发送 Apple Events 来操控其他应用。</string>
+    <string>SkyFree 需要发送 Apple Events 来操控其他应用。</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Thunder Agent 需要使用语音识别来解析可选的语音指令。</string>
+    <string>SkyFree 需要使用语音识别来解析可选的语音指令。</string>
     <key>NSInputMonitoringUsageDescription</key>
-    <string>Thunder Agent 需要输入监控权限来识别用户接管并暂停自动操作。</string>
+    <string>SkyFree 需要输入监控权限来识别用户接管并暂停自动操作。</string>
 </dict>
 </plist>
 PLIST
@@ -101,7 +111,7 @@ mkdir -p "$STAGING_DIR"
 cp -R "$APP_DIR" "$STAGING_DIR/"
 ln -s /Applications "$STAGING_DIR/Applications"
 hdiutil create \
-    -volname "Thunder Agent" \
+    -volname "SkyFree" \
     -srcfolder "$STAGING_DIR" \
     -ov \
     -format UDZO \
