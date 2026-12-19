@@ -99,6 +99,7 @@ final class MainViewModel: ObservableObject {
         connectionState = state
         if case .running = state {
             refreshPermissions()
+            showIdleCursor()
         }
     }
 
@@ -166,10 +167,25 @@ final class MainViewModel: ObservableObject {
         Task { [client] in _ = try? await client.send(RPCRequest(type: "overlay_cursors_clear")) }
     }
 
+    /// Keeps the glowing SkyFree cursor visible on screen while the app is alive,
+    /// so it never just "disappears" between tasks.
+    private func showIdleCursor() {
+        let params: JSONValue = .object([
+            "id": .string("skyfree"),
+            "x": .number(cursorPos.0),
+            "y": .number(cursorPos.1),
+            "label": .string("SkyFree"),
+            "color": .string("cyan")
+        ])
+        Task { [client] in _ = try? await client.send(RPCRequest(type: "overlay_cursor", params: params)) }
+    }
+
     private func clearCursorsAfterDelay(_ seconds: Double = 1.6) {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             clearCursors()
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            showIdleCursor()
         }
     }
 
@@ -360,11 +376,15 @@ final class MainViewModel: ObservableObject {
         cost.steps += 1
         append(.progress, L10n.t("正在调用 DeepSeek 规划并执行…", "Planning and executing with DeepSeek…"))
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        proc.arguments = [
-            "uv", "run", "python", "-m", "services.agent.general_runner",
-            "--task", text, "--max-steps", "12"
-        ]
+        let venvPython = root.appendingPathComponent(".venv/bin/python")
+        let runnerArgs = ["-m", "services.agent.general_runner", "--task", text, "--max-steps", "12"]
+        if FileManager.default.isExecutableFile(atPath: venvPython.path) {
+            proc.executableURL = venvPython
+            proc.arguments = runnerArgs
+        } else {
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            proc.arguments = ["uv", "run", "python"] + runnerArgs
+        }
         proc.currentDirectoryURL = root
         var env = ProcessInfo.processInfo.environment
         env["DEEPSEEK_API_KEY"] = key
