@@ -25,12 +25,14 @@ from services.agent.adapters.macos_exec import (  # noqa: E402
 )
 from services.agent.orchestrator import Budget  # noqa: E402
 from services.agent.overlay import OverlayClient  # noqa: E402
+from runtime.video_stream import ContinuousVideoStream  # noqa: E402
 from services.agent.real_loop import (  # noqa: E402
     DeepSeekPlanner,
     DeepSeekPlannerUnavailable,
     RealLoop,
     RealObserver,
 )
+from services.agent.subagents import report_to_line  # noqa: E402
 
 
 def _print_event(event: dict) -> None:
@@ -38,15 +40,20 @@ def _print_event(event: dict) -> None:
     payload = event.get("payload") or {}
     if etype == "observe":
         summary = payload.get("ax_summary") or {}
+        video = payload.get("video") or {}
+        video_note = f" video_frames={video.get('frames')} changes={video.get('changes')}" if video else ""
         print(
             f"[observe] step={payload.get('step')} app={summary.get('app_name')} "
-            f"elements={len(summary.get('elements') or [])}",
+            f"elements={len(summary.get('elements') or [])}{video_note}",
             flush=True,
         )
+        if video.get("summary"):
+            print(f"[video] {video.get('summary')}", flush=True)
     elif etype == "plan":
+        workers = payload.get("worker_reports") or []
         print(
             f"[plan] done={payload.get('done')} actions={json.dumps(payload.get('actions'), ensure_ascii=False)} "
-            f"reason={payload.get('reason')!r}",
+            f"reason={payload.get('reason')!r} subagents={len(workers)}",
             flush=True,
         )
     elif etype == "action":
@@ -77,6 +84,12 @@ async def run_task(
     run_id: str | None = None,
     binary: str | Path | None = None,
     use_overlay: bool = True,
+    use_video: bool = True,
+    video_fps: float = 2.0,
+    video_window_s: float = 6.0,
+    use_subagents: bool = True,
+    subagents_every_step: bool = False,
+    subagent_team: list[str] | None = None,
 ) -> int:
     path = find_agentd_binary(str(binary) if binary else None)
     if path is None:
@@ -90,8 +103,24 @@ async def run_task(
         return 2
 
     overlay: OverlayClient | None = None
+    video_stream: ContinuousVideoStream | None = None
+
+    def _on_planner_event(kind: str, data: dict) -> None:
+        if kind == "subagent":
+            print(report_to_line(data), flush=True)
+        elif kind == "subagents_started":
+            print(f"[subagents] 派出 {data.get('workers', 0)} 个子智能体并行分析（step {data.get('step')}）", flush=True)
+        elif kind == "fallback":
+            print(f"[fallback] DeepSeek 不可用（{data.get('reason', '')[:80]}），已切换本地 Ollama 模型 {data.get('model')}", flush=True)
+
     try:
-        planner = DeepSeekPlanner(model=model)
+        planner = DeepSeekPlanner(
+            model=model,
+            subagents=use_subagents,
+            subagent_team=subagent_team,
+            subagents_every_step=subagents_every_step,
+            on_event=_on_planner_event,
+        )
     except DeepSeekPlannerUnavailable as exc:
         print(f"error: {exc}", file=sys.stderr)
         client.close()
@@ -112,11 +141,21 @@ async def run_task(
                 overlay = None
         action_backend = MacOSActionBackend(client=client, permission_cache_s=0)
         screen_backend = MacOSScreenBackend(client=client)
+        if use_video:
+            # 小模型层：后台连续采样屏幕 → 帧差分 + 本地意图标签 → 压缩成时间线+抽帧条给大模型
+            video_stream = ContinuousVideoStream(
+                screen_backend, fps=video_fps, window_s=video_window_s
+            )
+            video_stream.start()
+            # 预热：让连续视频小模型先攒几帧，第一次观察就有时间线可看
+            if video_fps > 0:
+                await asyncio.sleep(min(2.0, max(0.4, 2.0 / video_fps)))
         observer = RealObserver(
             screen_backend,
             ax_client=client,
             screenshot_dir=shots_dir,
             include_base64=True,
+            video=video_stream,
         )
         loop = RealLoop(
             observer=observer,
@@ -134,6 +173,15 @@ async def run_task(
         print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     finally:
+        if video_stream is not None:
+            try:
+                video_stream.stop()
+            except Exception:
+                pass
+        try:
+            await planner.close()
+        except Exception:
+            pass
         try:
             if overlay is not None:
                 overlay.clear_cursors()
@@ -152,7 +200,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-id", default=None)
     parser.add_argument("--binary", default=None)
     parser.add_argument("--no-overlay", action="store_true")
+    parser.add_argument("--no-video", action="store_true", help="关闭连续视频小模型预处理")
+    parser.add_argument("--video-fps", type=float, default=2.0)
+    parser.add_argument("--video-window", type=float, default=6.0)
+    parser.add_argument("--no-subagents", action="store_true", help="关闭并行子智能体团队")
+    parser.add_argument("--subagents-every-step", action="store_true", help="每一步都重新派发子智能体")
+    parser.add_argument("--team", default=None, help="逗号分隔的子智能体角色，如 ax_scout,vision_scout")
     args = parser.parse_args(argv)
+    team = [t.strip() for t in args.team.split(",") if t.strip()] if args.team else None
     return asyncio.run(
         run_task(
             args.task,
@@ -162,6 +217,12 @@ def main(argv: list[str] | None = None) -> int:
             run_id=args.run_id,
             binary=args.binary,
             use_overlay=not args.no_overlay,
+            use_video=not args.no_video,
+            video_fps=args.video_fps,
+            video_window_s=args.video_window,
+            use_subagents=not args.no_subagents,
+            subagents_every_step=args.subagents_every_step,
+            subagent_team=team,
         )
     )
 

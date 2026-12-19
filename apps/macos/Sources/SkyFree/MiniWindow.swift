@@ -77,11 +77,24 @@ struct MiniInputView: View {
                     .frame(width: 9, height: 9)
                     .padding(.leading, 6)
 
-                TextField(L10n.t("告诉 SkyFree 你想做什么…", "Tell SkyFree what to do…"), text: $vm.inputText)
+                TextField(L10n.t("告诉 SkyFree 你想做什么…（回车发送）", "Tell SkyFree what to do… (Enter sends)"), text: $vm.inputText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 15))
                     .focused($focused)
                     .onSubmit { vm.submit() }
+
+                if vm.status == .listening {
+                    Text(vm.liveTranscript.isEmpty ? L10n.t("聆听中…", "Listening…") : vm.liveTranscript)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.purple)
+                        .lineLimit(1)
+                }
+
+                HoldToSpeakMiniButton(
+                    isListening: vm.status == .listening,
+                    onStart: { vm.beginListening() },
+                    onEnd: { vm.endListening() }
+                )
 
                 Button {
                     vm.submit()
@@ -130,5 +143,37 @@ struct MiniInputView: View {
         case .listening: return .purple
         case .paused: return .yellow
         }
+    }
+}
+
+private struct HoldToSpeakMiniButton: View {
+    let isListening: Bool
+    let onStart: () -> Void
+    let onEnd: () -> Void
+    @State private var pressing = false
+
+    var body: some View {
+        Image(systemName: isListening ? "waveform" : "mic.fill")
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(isListening ? Color.purple : Color.secondary)
+            .padding(6)
+            .background((isListening ? Color.purple.opacity(0.18) : Color.clear), in: Circle())
+            .contentShape(Circle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        if !pressing {
+                            pressing = true
+                            onStart()
+                        }
+                    }
+                    .onEnded { _ in
+                        if pressing {
+                            pressing = false
+                            onEnd()
+                        }
+                    }
+            )
+            .help(L10n.t("按住说话（主窗口可直接长按空格）", "Hold to talk (or hold Space in the main window)"))
     }
 }

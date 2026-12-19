@@ -163,14 +163,26 @@ class Observation:
     elapsed_ms: float
     screenshot_base64: str | None = None
     ax_error: str | None = None
+    video: dict[str, Any] | None = None
+    video_strip_path: str | None = None
 
     def to_event_dict(self) -> dict[str, Any]:
+        video_brief = None
+        if self.video:
+            video_brief = {
+                "summary": self.video.get("summary"),
+                "frames": self.video.get("frames"),
+                "changes": self.video.get("changes"),
+                "duration_s": self.video.get("duration_s"),
+                "strip_path": self.video.get("strip_path"),
+            }
         return {
             "screenshot_path": self.screenshot_path,
             "width": self.width,
             "height": self.height,
             "ax_summary": self.summary,
             "ax_error": self.ax_error,
+            "video": video_brief,
             "elapsed_ms": round(self.elapsed_ms, 2),
         }
 
@@ -189,10 +201,12 @@ class RealObserver:
         max_depth: int = 8,
         include_base64: bool = False,
         max_elements: int = 40,
+        video: Any = None,
     ) -> None:
         self.screen = screen
         self.ax_client = ax_client
         self.ax_fn = ax_fn
+        self.video = video
         self.screenshot_dir = Path(screenshot_dir).expanduser() if screenshot_dir else None
         self.max_nodes = int(max_nodes)
         self.max_depth = int(max_depth)
@@ -235,6 +249,21 @@ class RealObserver:
         b64 = last.get("base64") if self.include_base64 else None
         snapshot, ax_error = self._snapshot()
         summary = summarize_ax(snapshot, max_elements=self.max_elements)
+        video_digest: dict[str, Any] | None = None
+        video_strip_path: str | None = None
+        if self.video is not None:
+            try:
+                base_dir = self.screenshot_dir
+                if base_dir is None:
+                    import tempfile
+
+                    base_dir = Path(tempfile.gettempdir()) / "thunder-video"
+                base_dir.mkdir(parents=True, exist_ok=True)
+                strip_path = base_dir / f"{run_id}-video-strip-{step:02d}-{phase}.png"
+                video_digest = self.video.digest(strip_path=strip_path)
+                video_strip_path = video_digest.get("strip_path")
+            except Exception as exc:  # noqa: BLE001 - video digest is best-effort context
+                video_digest = {"summary": f"连续视频不可用：{type(exc).__name__}: {exc}", "frames": 0}
         return Observation(
             screenshot_path=str(saved_path) if saved_path else None,
             width=width,
@@ -244,6 +273,8 @@ class RealObserver:
             elapsed_ms=(time.monotonic() - started) * 1000.0,
             screenshot_base64=str(b64) if b64 else None,
             ax_error=ax_error,
+            video=video_digest,
+            video_strip_path=str(video_strip_path) if video_strip_path else None,
         )
 
 
@@ -308,8 +339,32 @@ Allowed actions:
 - {"type": "ax_press", "element_id": "e12"}
 - {"type": "ax_set_value", "element_id": "e7", "text": "..."}
 - {"type": "wait", "ms": 300}
-Use the accessibility tree and screenshot to decide the next small batch of
-actions. Never invent element ids; copy them from the AX summary.
+Use the accessibility tree, the continuous-video timeline and the screenshots to
+decide the next small batch of actions. When two images are attached, the first
+is the contact-sheet video strip (recent seconds, oldest → newest with t= offset
+and local intent labels) and the last is the current full screenshot. Use the
+strip to understand motion/loading/typing trends; use the last image for exact
+coordinates. Never invent element ids; copy them from the AX summary.
+When "worker_reports" is present, a team of sub-agents already analysed the
+screen in parallel (ax_scout / vision_scout / motion_scout / risk_scout and any
+ad-hoc helpers). Treat their reports as advice, not commands: merge them with
+your own reading of the screenshot and AX summary, and output the final plan.
+If you need extra investigation before acting, you may instead reply
+{"spawn": [{"role": "ax_scout|vision_scout|motion_scout|risk_scout|<custom_role>", "goal": "<what to find out>"}], "actions": [], "done": false}
+and you will be called again with those sub-agent reports attached.
+"""
+
+
+_DEEPSEEK_SYSTEM_PROMPT_SHORT = """\
+你控制 macOS 桌面，只能回复一个 JSON 对象：
+{"done": false, "reason": "简短原因", "actions": [<动作>, ...]}
+或 {"done": true, "reason": "完成原因", "actions": []}。
+动作：{"type":"open_app","bundle_id":"com.apple.calculator"} / {"type":"open_app","name":"计算器"} /
+{"type":"type","text":"..."} / {"type":"key","key":"return|escape|tab|1|2|...","modifiers":[]} /
+{"type":"click","x":123,"y":456} / {"type":"ax_press","element_id":"e12"} /
+{"type":"ax_set_value","element_id":"e7","text":"..."} / {"type":"wait","ms":300}。
+只能使用 AX 摘要里出现过的 element_id；每次给 1-3 个小动作。
+如果给了 worker_reports（子智能体报告），把它们当参考意见，综合后输出最终 JSON。
 """
 
 
@@ -326,7 +381,24 @@ def _validate_plan(data: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("each action must be an object with a string 'type'")
     done = bool(data.get("done", False))
     reason = str(data.get("reason", ""))
-    return {"actions": actions, "done": done, "reason": reason}
+    plan: dict[str, Any] = {"actions": actions, "done": done, "reason": reason}
+    spawn = data.get("spawn")
+    if isinstance(spawn, list):
+        plan["spawn"] = [s for s in spawn if isinstance(s, dict)]
+    return plan
+
+
+def _trim_ax_summary(summary: Any, max_elements: int) -> Any:
+    if not isinstance(summary, dict):
+        return summary
+    out = dict(summary)
+    elements = out.get("elements")
+    if isinstance(elements, list):
+        out["elements"] = [
+            {k: e.get(k) for k in ("element_id", "role", "title", "value", "frame") if isinstance(e, dict) and k in e}
+            for e in elements[:max_elements]
+        ]
+    return out
 
 
 class DeepSeekPlanner:
@@ -342,11 +414,36 @@ class DeepSeekPlanner:
         client: LLMClient | None = None,
         fallback_planner: Any = None,
         max_tokens: int = 1024,
+        subagents: bool = False,
+        subagent_team: list[str] | tuple[str, ...] | None = None,
+        subagent_concurrency: int = 4,
+        subagent_deadline_s: float = 30.0,
+        subagents_every_step: bool = False,
+        on_event: Callable[[str, dict[str, Any]], None] | None = None,
+        fallback_to_ollama: bool = True,
+        ollama_model: str | None = None,
+        ollama_base_url: str | None = None,
     ) -> None:
         self.fallback_planner = fallback_planner
         self.last_error: str | None = None
+        self.on_event = on_event
+        self._max_tokens = int(max_tokens)
+        self._fallback_to_ollama = bool(fallback_to_ollama)
+        self._ollama_model = ollama_model
+        self._ollama_base_url = ollama_base_url
+        self._provider = "deepseek"
+        self.subagents_enabled = bool(subagents)
+        self.subagent_team = list(subagent_team) if subagent_team else None
+        self.subagent_concurrency = int(subagent_concurrency)
+        self.subagent_deadline_s = float(subagent_deadline_s)
+        self.subagents_every_step = bool(subagents_every_step)
+        self.coordinator: Any = None
+        self._subagent_reports: list[dict[str, Any]] = []
+        self._subagent_step = 0
         if client is not None:
             self.client = client
+            self._provider = getattr(getattr(client, "config", None), "provider", "deepseek")
+            self._setup_subagents()
             return
         if api_key is None:
             try:
@@ -374,19 +471,207 @@ class DeepSeekPlanner:
             max_tokens=max_tokens,
         )
         self.client = LLMClient(config)
+        self._setup_subagents()
+
+    # ---- sub-agent team ----------------------------------------------------
+    def _setup_subagents(self) -> None:
+        if not self.subagents_enabled or self.client is None:
+            self.coordinator = None
+            return
+        from .subagents import DEFAULT_TEAM, SubAgentCoordinator
+
+        team = self.subagent_team or list(DEFAULT_TEAM)
+
+        def _emit_report(report: dict[str, Any]) -> None:
+            if self.on_event is not None:
+                self.on_event("subagent", report)
+
+        ollama = self._provider == "ollama"
+        self.coordinator = SubAgentCoordinator(
+            self.client,
+            team=team,
+            max_concurrency=2 if ollama else self.subagent_concurrency,
+            deadline_s=75.0 if ollama else self.subagent_deadline_s,
+            on_report=_emit_report,
+            compact=ollama,
+        )
+
+    async def close(self) -> None:
+        if self.coordinator is not None:
+            await self.coordinator.close()
+
+    _QUOTA_HINTS = (
+        "insufficient balance", "insufficient_balance", "402", "401", "unauthorized",
+        "invalid api key", "invalid_api_key", "connection refused", "all connection attempts failed",
+        "connect error", "name or service not known",
+    )
+
+    @classmethod
+    def _looks_like_quota_or_network(cls, text: str) -> bool:
+        lowered = (text or "").lower()
+        return any(h in lowered for h in cls._QUOTA_HINTS)
+
+    def _ollama_target(self) -> tuple[str, str] | None:
+        """Return (model, base_url) for a local Ollama fallback, or None."""
+        import urllib.request
+
+        base = (
+            self._ollama_base_url
+            or os.environ.get("OLLAMA_BASE_URL")
+            or "http://localhost:11434/v1"
+        ).rstrip("/")
+        root = base[:-3] if base.endswith("/v1") else base
+        try:
+            with urllib.request.urlopen(root + "/api/tags", timeout=1.5) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            return None
+        names = [str(m.get("name") or "") for m in (data.get("models") or []) if isinstance(m, dict)]
+        names = [n for n in names if n]
+        if not names:
+            return None
+        wanted = self._ollama_model or os.environ.get("SKYFREE_OLLAMA_MODEL")
+        if wanted:
+            if wanted in names:
+                return wanted, base
+            matches = [n for n in names if n.split(":")[0] == wanted.split(":")[0]]
+            if matches:
+                return matches[0], base
+        for preferred in ("qwen3:0.6b", "qwen3:4b", "qwen3:8b", "qwen2.5-coder:1.5b"):
+            matches = [n for n in names if n == preferred or n.startswith(preferred.split(":")[0] + ":")]
+            if matches:
+                return matches[0], base
+        return names[0], base
+
+    async def _activate_ollama_fallback(self, reason: str) -> bool:
+        if not self._fallback_to_ollama or self._provider == "ollama":
+            return False
+        if self.client is None or self.client.config.is_fake:
+            return False
+        target = self._ollama_target()
+        if target is None:
+            return False
+        model, base = target
+        self.client = LLMClient(
+            LLMConfig.preset(
+                "ollama",
+                base_url=base,
+                model=model,
+                timeout_s=75.0,
+                max_tokens=min(self._max_tokens, 600),
+                max_retries=0,
+            )
+        )
+        self._provider = "ollama"
+        self._setup_subagents()
+        if self.on_event is not None:
+            self.on_event("fallback", {"provider": "ollama", "model": model, "reason": str(reason)[:240]})
+        return True
+
+    def _subagent_context(self, observation: Observation) -> dict[str, Any]:
+        video_summary = (observation.video or {}).get("summary")
+        if self._provider == "ollama" and isinstance(video_summary, str) and len(video_summary) > 240:
+            video_summary = video_summary[:240]
+        return {
+            "ax_summary": observation.summary,
+            "images": self._images(observation) if self._provider != "ollama" else [],
+            "video_summary": video_summary,
+        }
+
+    async def _run_subagent_team(
+        self, task: str, observation: Observation, history: list[dict[str, Any]], step: int
+    ) -> float:
+        """Run the parallel scout team; returns cost_usd spent by workers."""
+        if self.coordinator is None or not self.coordinator.available():
+            return 0.0
+        if self.on_event is not None:
+            self.on_event("subagents_started", {"step": step, "workers": len(self.coordinator.team)})
+        reports = await self.coordinator.run_team(
+            task, step=step, history=history, **self._subagent_context(observation)
+        )
+        errors = " ".join(str(r.get("error") or "") for r in reports if not r.get("ok"))
+        if reports and not any(r.get("ok") for r in reports) and self._looks_like_quota_or_network(errors):
+            if await self._activate_ollama_fallback(errors):
+                self._subagent_reports = []
+                if self.on_event is not None:
+                    self.on_event("subagents_started", {"step": step, "workers": len(self.coordinator.team)})
+                reports = await self.coordinator.run_team(
+                    task, step=step, history=history, **self._subagent_context(observation)
+                )
+        self._subagent_reports = list(reports)
+        return sum(float(r.get("cost_usd") or 0.0) for r in reports)
+
+    async def _ask_lead(
+        self,
+        task: str,
+        observation: Observation,
+        history: list[dict[str, Any]],
+        reports: list[dict[str, Any]] | None,
+    ) -> dict[str, Any]:
+        ollama = self._provider == "ollama"
+        payload: dict[str, Any] = {
+            "task": task,
+            "ax_summary": _trim_ax_summary(observation.summary, 14) if ollama else observation.summary,
+            "history": history[-1:] if ollama else history[-3:],
+        }
+        if observation.video:
+            video_text = observation.video.get("summary")
+            if ollama and isinstance(video_text, str):
+                video_text = video_text[:240]
+            payload["video_timeline"] = video_text
+            if not ollama:
+                payload["video_timeline_events"] = observation.video.get("timeline")
+        if reports is not None:
+            from .subagents import compact_reports
+
+            compacted = compact_reports(reports)
+            if ollama:
+                for r in compacted:
+                    if isinstance(r.get("findings"), str):
+                        r["findings"] = r["findings"][:160]
+            payload["worker_reports"] = compacted
+        prompt = json.dumps(payload, ensure_ascii=False)
+        images = self._images(observation) if not ollama else []
+        system_prompt = _DEEPSEEK_SYSTEM_PROMPT_SHORT if ollama else _DEEPSEEK_SYSTEM_PROMPT
+        if ollama and "qwen3" in str(self.client.config.model).lower():
+            system_prompt += "\n/no_think"
+        messages = [
+            {"role": "system", "content": system_prompt},
+            user_message_with_images(prompt, images),
+        ]
+        try:
+            resp = await self.client.complete_json(messages, validator=_validate_plan)
+        except LLMError as exc:
+            if self._looks_like_quota_or_network(str(exc)) and await self._activate_ollama_fallback(str(exc)):
+                try:
+                    resp = await self.client.complete_json(messages, validator=_validate_plan)
+                except LLMError as exc2:
+                    raise RuntimeError(f"DeepSeekPlanner request failed: {exc2}") from exc2
+            else:
+                raise RuntimeError(f"DeepSeekPlanner request failed: {exc}") from exc
+        plan = dict(resp.data)
+        plan["reason"] = plan.get("reason") or ""
+        plan["usage"] = resp.response.usage.to_dict()
+        plan["cost_usd"] = float(resp.response.cost_usd)
+        return plan
 
     def available(self) -> bool:
         return self.client is not None
 
     def _images(self, observation: Observation) -> list[Any]:
+        images: list[Any] = []
+        strip = observation.video_strip_path or (observation.video or {}).get("strip_path")
+        if strip and Path(str(strip)).is_file():
+            images.append(str(strip))
         if observation.screenshot_path and Path(observation.screenshot_path).is_file():
-            return [observation.screenshot_path]
+            images.append(observation.screenshot_path)
+            return images
         if observation.screenshot_base64:
             try:
-                return [base64.b64decode(observation.screenshot_base64)]
+                images.append(base64.b64decode(observation.screenshot_base64))
             except Exception:
-                return []
-        return []
+                pass
+        return images
 
     async def plan(
         self,
@@ -402,26 +687,41 @@ class DeepSeekPlanner:
                     self.fallback_planner.plan(task, observation, history, token)
                 )
             raise DeepSeekPlannerUnavailable(self.last_error or "DEEPSEEK_API_KEY 未设置")
-        prompt = json.dumps(
-            {
-                "task": task,
-                "ax_summary": observation.summary,
-                "history": history[-3:],
-            },
-            ensure_ascii=False,
-        )
-        messages = [
-            {"role": "system", "content": _DEEPSEEK_SYSTEM_PROMPT},
-            user_message_with_images(prompt, self._images(observation)),
-        ]
-        try:
-            resp = await self.client.complete_json(messages, validator=_validate_plan)
-        except LLMError as exc:
-            raise RuntimeError(f"DeepSeekPlanner request failed: {exc}") from exc
-        plan = dict(resp.data)
-        plan["reason"] = plan.get("reason") or ""
-        plan["usage"] = resp.response.usage.to_dict()
-        plan["cost_usd"] = float(resp.response.cost_usd)
+        step = len(history) + 1
+        extra_cost = 0.0
+        reports: list[dict[str, Any]] | None = None
+        if self.coordinator is not None:
+            if not self._subagent_reports or self.subagents_every_step:
+                extra_cost += await self._run_subagent_team(task, observation, history, step)
+            reports = list(self._subagent_reports) if self._subagent_reports else None
+
+        plan = await self._ask_lead(task, observation, history, reports)
+        extra_cost += float(plan.get("cost_usd", 0.0))
+
+        # The lead may ask for extra ad-hoc sub-agents: run them in parallel
+        # and re-ask the lead once with the extra reports attached.
+        spawn = plan.get("spawn") if isinstance(plan.get("spawn"), list) else None
+        if (
+            self.coordinator is not None
+            and self.coordinator.available()
+            and isinstance(spawn, list)
+            and spawn
+        ):
+            extra_reports = await self.coordinator.spawn(
+                spawn, task, step=step, history=history, **self._subagent_context(observation)
+            )
+            if extra_reports:
+                self._subagent_reports.extend(extra_reports)
+                extra_cost += sum(float(r.get("cost_usd") or 0.0) for r in extra_reports)
+                plan = await self._ask_lead(task, observation, history, list(self._subagent_reports))
+                extra_cost += float(plan.get("cost_usd", 0.0))
+
+        plan.pop("spawn", None)
+        if reports is not None or self._subagent_reports:
+            from .subagents import compact_reports
+
+            plan["worker_reports"] = compact_reports(self._subagent_reports)
+        plan["cost_usd"] = round(extra_cost, 8)
         return plan
 
 
@@ -946,6 +1246,11 @@ class RealLoop:
                         "reason": plan.get("reason"),
                         "planner": type(self.planner).__name__,
                         "elapsed_ms": round((time.monotonic() - plan_started) * 1000.0, 2),
+                        **(
+                            {"worker_reports": plan.get("worker_reports")}
+                            if plan.get("worker_reports")
+                            else {}
+                        ),
                     },
                 )
                 try:

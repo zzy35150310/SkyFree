@@ -23,6 +23,7 @@ uv run python scripts/realscreen_demo.py   # 真实屏幕采集 + 差分 + FIM
 uv run python scripts/overlay_demo.py      # 屏幕标注叠加层
 uv run python scripts/voice_demo.py        # 本地语音 TTS/ASR
 uv run python scripts/permissions_check.py # macOS 权限自检
+uv run python scripts/agent_pipeline_smoke.py  # 连续视频小模型 + 子智能体 + Ollama 回退冒烟（不执行动作）
 ```
 
 ## 当前状态
@@ -39,3 +40,7 @@ uv run python scripts/permissions_check.py # macOS 权限自检
 - 菜单栏 App：已接通真实 daemon（ping/权限/演示任务/确认卡片占位），`--selftest` 通过，`docs/menubar.md`
 - 独立主窗口 App **SkyFree**：液态玻璃模糊背景、对话式界面、小窗模式（⌘⇧M）、中/英切换；`docs/ui.md`
 - 打包：`./scripts/build_dmg.sh` 生成 `dist/SkyFree.app` 与 `dist/SkyFree-0.1.0.dmg`（adhoc 签名）
+- 输入快捷键：主窗口输入框 **回车直接发送**、Shift+回车换行、**长按空格说话**（松开发送，轻点仍是空格；中文输入法组字时不拦截）；走 daemon `voice_start/voice_partial/voice_stop` 实时识别
+- 连续视频小模型：`runtime/video_stream.py` 后台 2fps 连续采样 → 帧差分 + 本地意图标签 → 时间线文本 + 抽帧条图片喂给大模型，`docs/video-stream.md`
+- 大模型多子智能体：`services/agent/subagents.py` 默认并行派发 ax/vision/motion/risk 四个侦察子智能体，Lead 可 `spawn` 追加临时子智能体，`docs/subagents.md`
+- 本地回退：DeepSeek 余额不足/401/网络不通时自动切换到本机 Ollama（优先 `qwen3:0.6b`，`SKYFREE_OLLAMA_MODEL` 可覆盖），全程离线可用

@@ -61,6 +61,8 @@ final class MainViewModel: ObservableObject {
     @Published var apiStatus: String = ""
     @Published var apiConfigured: Bool = false
     @Published var apiTesting: Bool = false
+    @Published var liveTranscript: String = ""
+    @Published var voiceActive: Bool = false
 
     private let client: DaemonClient
     private var sidecar: Process?
@@ -433,68 +435,75 @@ final class MainViewModel: ObservableObject {
         return nil
     }
 
-    // MARK: - Voice (hold to speak)
+    // MARK: - Voice (hold Space to talk → release to send)
 
     func beginListening() {
-        guard status != .executing else { return }
+        guard status != .executing else {
+            append(.notice, L10n.t("正在执行任务，先停止或等它结束再说话。", "A task is running; stop it before speaking."))
+            return
+        }
+        guard !voiceActive else { return }
+        voiceActive = true
+        liveTranscript = ""
         status = .listening
-        append(.notice, L10n.t("正在聆听… 松开按钮结束。", "Listening… release to finish."))
+        append(.notice, L10n.t("正在聆听… 松开空格发送", "Listening… release Space to send"))
+        Task { [client] in
+            do {
+                _ = try await client.send(RPCRequest(type: "voice_start", params: .object([
+                    "locale": .string("zh-CN")
+                ])))
+            } catch {
+                await MainActor.run {
+                    self.voiceActive = false
+                    self.status = .observing
+                    self.append(.error, L10n.t("语音启动失败：", "Voice start failed: ") + error.localizedDescription)
+                }
+            }
+        }
     }
 
     func endListening() {
-        guard status == .listening else { return }
+        guard voiceActive else { return }
+        voiceActive = false
         status = .observing
-        var candidates: [URL] = []
-        if let root = repoRoot() {
-            candidates.append(root.appendingPathComponent("native/.build/debug/thunder-voice"))
-            candidates.append(root.appendingPathComponent("native/.build/release/thunder-voice"))
-        }
-        if let resource = Bundle.main.resourceURL {
-            candidates.append(resource.appendingPathComponent("thunder-voice"))
-        }
-        guard let voiceBinary = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
-            append(.notice, L10n.t("未找到 thunder-voice，请先 cd native && swift build。", "thunder-voice not found; run cd native && swift build first."))
-            return
-        }
         append(.progress, L10n.t("正在识别语音…", "Transcribing voice…"))
-        let proc = Process()
-        proc.executableURL = voiceBinary
-        proc.arguments = ["listen", "--seconds", "3", "--json"]
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = pipe
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-            Task { @MainActor in
-                self?.consumeVoiceResult(text)
+        Task { [client] in
+            do {
+                let result = try await client.send(
+                    RPCRequest(type: "voice_stop", params: .object(["timeout": .number(3.0)])),
+                    timeout: 8
+                )
+                let text = (result["text"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                await MainActor.run {
+                    self.liveTranscript = ""
+                    if let err = result["error"] {
+                        let message = err["message"]?.stringValue ?? L10n.t("未识别到语音", "No speech recognized")
+                        let guidance = err["guidance"]?.stringValue
+                        self.append(.notice, guidance ?? message)
+                    } else if !text.isEmpty {
+                        self.append(.user, "🎙️ " + text)
+                        self.runTask(text)
+                    } else {
+                        self.append(.notice, L10n.t("没有听清，请再按住空格说一次。", "Didn't catch that — hold Space and try again."))
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    self.voiceActive = false
+                    self.liveTranscript = ""
+                    self.append(.error, L10n.t("语音识别失败：", "Voice recognition failed: ") + error.localizedDescription)
+                }
             }
-        }
-        do {
-            try proc.run()
-        } catch {
-            append(.error, L10n.t("语音识别启动失败：", "Voice recognition failed: ") + error.localizedDescription)
         }
     }
 
-    private var voiceHandled = false
-
-    private func consumeVoiceResult(_ text: String) {
-        if voiceHandled { return }
-        guard let data = text.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        voiceHandled = true
-        Task { @MainActor in
-            self.voiceHandled = false
-            if let ok = obj["ok"] as? Bool, ok,
-               let transcript = obj["text"] as? String, !transcript.isEmpty {
-                self.append(.user, "（语音）\(transcript)")
-                self.runTask(transcript)
-            } else {
-                let message = obj["message"] as? String ?? "未识别到语音"
-                let guidance = obj["guidance"] as? String
-                self.append(.notice, guidance ?? message)
-            }
+    func cancelListening() {
+        guard voiceActive else { return }
+        voiceActive = false
+        liveTranscript = ""
+        if status == .listening { status = .observing }
+        Task { [client] in
+            _ = try? await client.send(RPCRequest(type: "voice_stop", params: .object(["timeout": .number(0.5)])))
         }
     }
 
@@ -531,6 +540,7 @@ final class MainViewModel: ObservableObject {
     // MARK: - Stop / pause
 
     func stop() {
+        if voiceActive { cancelListening() }
         if let proc = sidecar, proc.isRunning {
             proc.terminate()
         }
@@ -583,6 +593,14 @@ final class MainViewModel: ObservableObject {
             lastTakeoverNotice = now
             status = .paused
             append(.notice, L10n.t("检测到用户接管，已暂停。", "User takeover detected; paused."))
+        case "voice_partial":
+            if voiceActive, let text = event.data?["text"]?.stringValue {
+                liveTranscript = text
+            }
+        case "voice_final":
+            if voiceActive, let text = event.data?["text"]?.stringValue, !text.isEmpty {
+                liveTranscript = text
+            }
         case "hotkey":
             let id = event.data?["id"]?.stringValue ?? ""
             if id == "thunder.stop" { stop() }

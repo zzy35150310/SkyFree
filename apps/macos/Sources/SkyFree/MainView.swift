@@ -6,7 +6,6 @@ struct MainView: View {
     @EnvironmentObject private var vm: MainViewModel
     @State private var showPermissions = false
     @State private var showAPISettings = false
-    @FocusState private var composerFocused: Bool
 
     var body: some View {
         ZStack {
@@ -224,19 +223,41 @@ struct MainView: View {
 
             VStack(spacing: 8) {
                 ZStack(alignment: .topLeading) {
-                    if vm.inputText.isEmpty {
-                        Text(L10n.t("告诉 SkyFree 你想做什么…", "Tell SkyFree what to do…"))
+                    if vm.inputText.isEmpty && vm.status != .listening {
+                        Text(L10n.t("告诉 SkyFree 你想做什么…（回车发送 · Shift+回车换行 · 长按空格说话）",
+                                    "Tell SkyFree what to do… (Enter sends · Shift+Enter newline · hold Space to talk)"))
                             .foregroundStyle(.tertiary)
                             .padding(.top, 8)
                             .padding(.leading, 5)
                             .allowsHitTesting(false)
                     }
-                    TextEditor(text: $vm.inputText)
-                        .font(.system(size: 14))
-                        .scrollContentBackground(.hidden)
-                        .focused($composerFocused)
-                        .frame(minHeight: 54, maxHeight: 110)
-                        .padding(.horizontal, 2)
+                    ComposerTextView(
+                        text: $vm.inputText,
+                        isListening: vm.status == .listening,
+                        liveTranscript: vm.liveTranscript,
+                        onSubmit: { vm.submit() },
+                        onVoiceStart: { vm.beginListening() },
+                        onVoiceEnd: { vm.endListening() }
+                    )
+                    .frame(minHeight: 54, maxHeight: 110)
+                    .opacity(vm.status == .listening ? 0.02 : 1)
+
+                    if vm.status == .listening {
+                        HStack(spacing: 8) {
+                            Image(systemName: "waveform")
+                                .symbolEffect(.variableColor.iterative, isActive: true)
+                                .foregroundStyle(.purple)
+                            Text(vm.liveTranscript.isEmpty
+                                 ? L10n.t("正在聆听… 松开空格发送", "Listening… release Space to send")
+                                 : vm.liveTranscript)
+                                .font(.system(size: 14))
+                                .foregroundStyle(vm.liveTranscript.isEmpty ? .secondary : .primary)
+                                .lineLimit(2)
+                        }
+                        .padding(.top, 8)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                    }
                 }
                 .padding(10)
                 .background(
@@ -291,7 +312,7 @@ struct MainView: View {
                     .controlSize(.large)
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(vm.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .help("发送任务 (⌘↩)")
+                    .help("发送任务 (回车 / ⌘↩)")
                 }
             }
             .padding(12)
@@ -474,7 +495,7 @@ private struct HoldToSpeakButton: View {
         HStack(spacing: 6) {
             Image(systemName: isListening ? "waveform" : "mic.fill")
                 .symbolEffect(.variableColor.iterative, isActive: isListening)
-            Text(isListening ? L10n.t("松开结束", "Release to finish") : L10n.t("按住说话", "Hold to speak"))
+            Text(isListening ? L10n.t("松开结束", "Release to finish") : L10n.t("长按空格说话", "Hold Space to talk"))
                 .font(.system(size: 12, weight: .medium))
         }
         .padding(.horizontal, 12)

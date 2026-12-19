@@ -31,10 +31,15 @@ func usage() -> String {
     用法:
       thunder-voice status [--json]
       thunder-voice transcribe --file <音频文件> [--locale zh-CN] [--json]
-      thunder-voice listen [--seconds 3] [--locale zh-CN] [--json]
-      thunder-voice permissions [--request] [--json]
+      thunder-voice listen [--seconds 3] [--stop-file <路径>] [--partial-file <路径>] [--max-seconds 30] [--locale zh-CN] [--json]
+          --stop-file    该文件出现时立即结束录音（长按说话：按下启动，松手创建该文件）
+          --partial-file 实时把已识别的半成品文本写入该文件，供界面显示"正在听…"
     """
 }
+
+var stopRequestedFlag: Int32 = 0
+signal(SIGTERM) { _ in stopRequestedFlag = 1 }
+signal(SIGINT) { _ in stopRequestedFlag = 1 }
 
 let args = Array(CommandLine.arguments.dropFirst())
 guard let command = args.first, command != "--help", command != "-h" else {
@@ -110,9 +115,17 @@ case "transcribe":
 
 case "listen":
     let seconds = TimeInterval(option("--seconds") ?? "3") ?? 3
+    let maxSeconds = TimeInterval(option("--max-seconds") ?? "") ?? max(seconds, 30)
+    let stopFile = option("--stop-file")
+    let partialFile = option("--partial-file")
+    func writePartial(_ text: String) {
+        guard let partialFile else { return }
+        try? text.write(toFile: partialFile, atomically: true, encoding: .utf8)
+    }
     let live = LiveSpeechRecognizer()
     do {
         try live.start(locale: locale, onPartial: { text in
+            writePartial(text)
             if !jsonMode {
                 print("… \(text)", to: &standardError)
             }
@@ -134,7 +147,18 @@ case "listen":
         }
         exit(3)
     }
-    RunLoop.current.run(until: Date().addingTimeInterval(max(0.1, seconds)))
+    if stopFile != nil {
+        // Push-to-talk: record until the controller creates the stop file,
+        // the process receives SIGTERM/SIGINT, or max-seconds elapses.
+        let deadline = Date().addingTimeInterval(max(0.2, maxSeconds))
+        while Date() < deadline {
+            if FileManager.default.fileExists(atPath: stopFile ?? "") { break }
+            if stopRequestedFlag != 0 { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+        }
+    } else {
+        RunLoop.current.run(until: Date().addingTimeInterval(max(0.1, seconds)))
+    }
     let text = live.stop(timeout: 2.0)
     if let failure = live.lastError {
         if jsonMode {

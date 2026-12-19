@@ -9,7 +9,8 @@
   - 顶部：SkyFree 标识、连接状态、运行状态胶囊（空闲/观察中/执行中/聆听中/已暂停）、权限按钮、小窗按钮。
   - 中间：对话/日志流（用户气泡、助手气泡、进度、活动步骤、提示、错误）。
   - 确认卡片：敏感动作出现时在输入区上方展开，显示动作摘要、实际输入文本、拒绝/允许一次。
-  - 底部：建议任务 chips、多行输入框、按住说话、暂停/继续、停止、发送（⌘↩）。
+  - 底部：建议任务 chips、多行输入框（`ComposerTextView`）、长按空格说话、暂停/继续、停止、发送。
+  - **快捷键**：`回车` 直接发送；`Shift+回车` 换行；输入框聚焦时长按 `空格 ≥0.3s` 进入语音聆听（松开即识别并发送，轻点空格仍是普通空格）；拼音输入法组字中（hasMarkedText）不拦截回车/空格。
   - 状态栏：步数 / Token / 估算费用 / 本地优先提示。
 - **小窗模式**（`⌘⇧M` 或顶部小窗按钮）：
   - 无边框、置顶、跨 Space 的悬浮面板（`MiniPanel`）。
@@ -41,7 +42,10 @@ open dist/SkyFree.app
 - 主窗口通过 `ThunderAgentCore.DaemonClient` 拉起 `thunder-agentd`（支持 `THUNDER_AGENTD_BIN`，打包版从 `.app/Contents/Resources/thunder-agentd` 加载）。
 - 内置演示任务（计算 12×34 / 56×78）走真实 daemon 执行 + AX 验收。
 - 任意任务在配置 `DEEPSEEK_API_KEY` 后调用 Python 侧车 `services.agent.cli`。
-- 按住说话调用 `thunder-voice`（Speech framework）。
+- 长按空格/按住说话按钮走 daemon 的 `voice_start` → `voice_partial` 事件（实时显示识别中文本）→ `voice_stop` 返回最终文本后自动 `submit()`；底层是 macOS Speech framework 端侧识别（`LiveSpeechRecognizer`）。
+
+- 中间层：`services.agent.general_runner` 默认启用连续视频小模型预处理（`runtime/video_stream.py`）和并行子智能体团队（`services/agent/subagents.py`）。
+- DeepSeek 余额不足/不可用时自动回退到本机 Ollama（优先 qwen3:4b，可用 `SKYFREE_OLLAMA_MODEL` 指定），全程离线也能跑。
 
 ## 已知限制
 
