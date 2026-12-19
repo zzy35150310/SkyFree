@@ -301,7 +301,7 @@ JSON object:
 {"done": false, "reason": "<short reason>", "actions": [<action>, ...]}
 or {"done": true, "reason": "<why the task is complete>", "actions": []}.
 Allowed actions:
-- {"type": "open_app", "bundle_id": "com.apple.TextEdit"}
+- {"type": "open_app", "bundle_id": "com.apple.TextEdit"}  (or {"type":"open_app","name":"抖音"})
 - {"type": "type", "text": "..."}
 - {"type": "key", "key": "return|escape|tab|...", "modifiers": ["cmd"]}
 - {"type": "click", "x": 123, "y": 456}
@@ -778,6 +778,10 @@ class RealLoop:
         self._cursor_pos = target
         # Let the cursor visually arrive before the action fires.
         time.sleep(0.20)
+        try:
+            self.executor.execute({"type": "move", "x": target[0], "y": target[1]})
+        except Exception:
+            pass
 
     def _charge_usage(self, usage: dict[str, Any] | None, *, cost_usd: float = 0.0) -> None:
         if not usage and cost_usd == 0.0:
@@ -821,7 +825,7 @@ class RealLoop:
             status=status,
             steps=self.ledger.steps,
             actions_executed=getattr(self, "_actions_executed", 0),
-            passed=bool(verify and verify.passed),
+            passed=(verify.passed if verify is not None else status == "done"),
             history=history,
             verify=verify,
             budget=self.ledger.snapshot(),

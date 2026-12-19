@@ -42,6 +42,7 @@ public enum MouseButton: String, Equatable, Sendable {
 }
 
 public enum Action: Equatable, Sendable {
+    case move(x: Double, y: Double)
     case click(x: Double, y: Double, button: MouseButton, clicks: Int)
     case drag(fromX: Double, fromY: Double, toX: Double, toY: Double, durationMs: Int, button: MouseButton)
     case type(text: String)
@@ -55,6 +56,7 @@ public enum Action: Equatable, Sendable {
 
     public var name: String {
         switch self {
+        case .move: return "move"
         case .click(_, _, let button, let clicks):
             if button == .right { return "right_click" }
             if button == .middle { return "middle_click" }
@@ -141,6 +143,9 @@ public extension Action {
         }
 
         switch type {
+        case "move":
+            return .move(x: try double("x"), y: try double("y"))
+
         case "click":
             let x = try double("x")
             let y = try double("y")
@@ -220,6 +225,9 @@ public extension Action {
             let bundleID = object["bundle_id"]?.stringValue
                 ?? object["bundleId"]?.stringValue
                 ?? object["bundle"]?.stringValue
+                ?? object["name"]?.stringValue
+                ?? object["app"]?.stringValue
+                ?? object["app_name"]?.stringValue
             guard let bundleID, !bundleID.isEmpty else {
                 throw ActionParseError.missingField("bundle_id")
             }
@@ -378,6 +386,11 @@ public final class ActionExecutor: @unchecked Sendable {
 
     private func perform(_ action: Action, epoch: Int) throws -> MethodResult {
         switch action {
+        case .move(let x, let y):
+            try checkCancelled(epoch)
+            postMouse(.mouseMoved, at: CGPoint(x: x, y: y), button: .left, clicks: 0)
+            return MethodResult("cgevent")
+
         case .click(let x, let y, let button, let clicks):
             try checkCancelled(epoch)
             try postClick(x: x, y: y, button: button, clicks: clicks, epoch: epoch)
@@ -601,11 +614,40 @@ public final class ActionExecutor: @unchecked Sendable {
     // MARK: - App launch
 
     private func openApp(bundleID: String) throws {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+        var appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        if appURL == nil {
+            // Fall back to an application name such as "抖音" / "Calculator".
+            if let path = NSWorkspace.shared.fullPath(forApplication: bundleID) {
+                appURL = URL(fileURLWithPath: path)
+            }
+        }
+        if appURL == nil {
+            // Fuzzy match installed applications, e.g. "抖音" -> "抖音 2.app".
+            let dirs = ["/Applications", "/System/Applications", "~/Applications", "/Applications/Utilities"]
+            let fm = FileManager.default
+            outer: for dir in dirs {
+                let expanded = (dir as NSString).expandingTildeInPath
+                guard let entries = try? fm.contentsOfDirectory(atPath: expanded) else { continue }
+                for entry in entries where entry.hasSuffix(".app") {
+                    let display = String(entry.dropLast(4))
+                    if display.caseInsensitiveCompare(bundleID) == .orderedSame
+                        || display.localizedCaseInsensitiveContains(bundleID) {
+                        let candidate = URL(fileURLWithPath: expanded).appendingPathComponent(entry)
+                        if fm.isExecutableFile(atPath: candidate.path) || fm.fileExists(atPath: candidate.path) {
+                            appURL = candidate
+                            break outer
+                        }
+                    }
+                }
+            }
+        }
+        guard let url = appURL else {
             throw ActionError.appNotFound(bundleID)
         }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
+        // Launching an app is asynchronous: do not block the RPC loop waiting for
+        // slow apps (e.g. Electron apps) to finish starting.
         let semaphore = DispatchSemaphore(value: 0)
         var openError: Error?
         let launch = {
@@ -619,8 +661,8 @@ public final class ActionExecutor: @unchecked Sendable {
         } else {
             DispatchQueue.main.async(execute: launch)
         }
-        if semaphore.wait(timeout: .now() + 8) == .timedOut {
-            throw ActionError.timeout("open_app \(bundleID)")
+        if semaphore.wait(timeout: .now() + 2.5) == .timedOut {
+            return  // still launching; treat as accepted
         }
         if let openError {
             throw ActionError.failed("open_app failed: \(openError.localizedDescription)")

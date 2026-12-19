@@ -276,6 +276,12 @@ final class MainViewModel: ObservableObject {
     private func moveCursorAndWait(to target: (Double, Double)) async {
         moveCursor(to: target)
         try? await Task.sleep(nanoseconds: 220_000_000)
+        // Move the real system pointer as well, so the visible hardware cursor follows too.
+        _ = try? await client.exec(action: .object([
+            "type": .string("move"),
+            "x": .number(target.0),
+            "y": .number(target.1)
+        ]))
     }
 
     private func dockIconCenter(titles: [String]) async throws -> (Double, Double)? {
@@ -354,12 +360,16 @@ final class MainViewModel: ObservableObject {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         proc.arguments = [
-            "uv", "run", "python", "-m", "services.agent.cli", "run",
-            "--task", text, "--backend", "native", "--provider", "deepseek"
+            "uv", "run", "python", "-m", "services.agent.general_runner",
+            "--task", text, "--max-steps", "12"
         ]
         proc.currentDirectoryURL = root
         var env = ProcessInfo.processInfo.environment
         env["DEEPSEEK_API_KEY"] = key
+        if let binary = DaemonBinaryLocator.resolve() {
+            env["THUNDER_AGENTD_BIN"] = binary.path
+        }
+        env["THUNDER_REPO_ROOT"] = root.path
         proc.environment = env
         let pipe = Pipe()
         proc.standardOutput = pipe

@@ -35,7 +35,20 @@ class NativeClient:
         timeout_s: float = 5.0,
         max_restarts: int = 2,
     ) -> None:
-        resolved = binary or os.environ.get("THUNDER_AGENTD") or shutil.which(DEFAULT_BINARY)
+        resolved = binary
+        if not resolved:
+            resolved = os.environ.get("THUNDER_AGENTD_BIN") or os.environ.get("THUNDER_AGENTD")
+        if not resolved and not os.environ.get("THUNDER_DISABLE_REPO_BIN"):
+            repo_root = Path(__file__).resolve().parents[3]
+            for candidate in (
+                repo_root / "native" / ".build" / "debug" / DEFAULT_BINARY,
+                repo_root / "native" / ".build" / "release" / DEFAULT_BINARY,
+            ):
+                if candidate.is_file() and os.access(candidate, os.X_OK):
+                    resolved = str(candidate)
+                    break
+        if not resolved:
+            resolved = shutil.which(DEFAULT_BINARY)
         if not resolved:
             raise NativeBackendError(
                 "thunder-agentd not found. Build native/ (swift build) or pass "

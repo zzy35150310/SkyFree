@@ -140,7 +140,7 @@ class MacOSScreenBackend:
         format: str = "png",
         save_path: str | Path | None = None,
         include_cursor: bool = False,
-        timeout_s: float = 5.0,
+        timeout_s: float = 15.0,
         client: NativeClient | None = None,
     ) -> None:
         self.display = int(display)

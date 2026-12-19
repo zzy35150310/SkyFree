@@ -87,7 +87,11 @@ def test_mock_action_backend_records_and_protocols():
     assert not fail["ok"] and "scripted failure" in fail["error"]
 
 
-def test_native_missing_binary_is_clear(tmp_path):
+def test_native_missing_binary_is_clear(tmp_path, monkeypatch):
+    monkeypatch.setenv("THUNDER_DISABLE_REPO_BIN", "1")
+    monkeypatch.delenv("THUNDER_AGENTD_BIN", raising=False)
+    monkeypatch.delenv("THUNDER_AGENTD", raising=False)
+    monkeypatch.setenv("PATH", "")
     with pytest.raises(NativeBackendError) as ei:
         NativeClient(binary=tmp_path / "does-not-exist")
     assert "not found" in str(ei.value)

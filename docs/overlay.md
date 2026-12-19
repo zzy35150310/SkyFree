@@ -125,3 +125,9 @@ uv run python scripts/overlay_demo.py
   - `type` / `key` / `hotkey` 移动到焦点元素或 AXWindow 中心；
   - `open_app` 在 SkyFree 中先移动到 Dock 对应图标，再打开应用；
   - 动作执行前等待光标动画到达（约 200ms），不会“手没到就先做完”。
+
+## 虚拟光标 vs 真实指针
+
+- 屏幕上看到的青色 `SkyFree` 光标是**叠加层虚拟光标**（`NSWindow` 透明覆盖层），用于展示 Agent 的意图。
+- 真正对系统生效的是 `thunder-agentd` 发出的 **CGEvent / AX 命令**：真实点击、键盘输入、AXPress/AXSetValue。
+- 现在执行器还会同时发送 `move` 动作（CGEvent `mouseMoved`），把**真实系统指针**也移动到目标位置；因此真实指针和虚拟光标会一起到达目标，然后再执行动作。

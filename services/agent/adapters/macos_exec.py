@@ -59,6 +59,7 @@ PERMISSION_HINTS: dict[str, dict[str, str]] = {
 # The daemon does not preflight CGEvent posting; without these grants events
 # are silently dropped by macOS, so we fail fast with a structured error.
 ACTION_PERMISSIONS: dict[str, tuple[str, ...]] = {
+    "move": ("accessibility", "post_events"),
     "click": ("accessibility", "post_events"),
     "double_click": ("accessibility", "post_events"),
     "right_click": ("accessibility", "post_events"),
@@ -451,10 +452,21 @@ def to_native_action(action: dict[str, Any]) -> tuple[dict[str, Any], str]:
         if "y" in action and action.get("y") is not None:
             out["y"] = _require_number(action, "y")
         return out, "scroll"
+    if kind == "move":
+        if not isinstance(action.get("x"), (int, float)) or not isinstance(action.get("y"), (int, float)):
+            raise ActionMappingError("move requires numeric 'x' and 'y'")
+        return {"type": "move", "x": float(action["x"]), "y": float(action["y"])}, "move"
     if kind in ("open_app", "openapp"):
-        bundle = action.get("bundle_id") or action.get("bundleId") or action.get("bundle")
+        bundle = (
+            action.get("bundle_id")
+            or action.get("bundleId")
+            or action.get("bundle")
+            or action.get("name")
+            or action.get("app")
+            or action.get("app_name")
+        )
         if not isinstance(bundle, str) or not bundle:
-            raise ActionMappingError("open_app requires 'bundle_id'")
+            raise ActionMappingError("open_app requires 'bundle_id' or 'name'")
         return {"type": "open_app", "bundle_id": bundle}, "open_app"
     if kind in ("ax_press", "axpress"):
         element_id = action.get("element_id")
