@@ -401,25 +401,20 @@ private final class OverlayView: NSView {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let base = color.usingColorSpace(.sRGB) ?? color
         let bright = Self.blend(base, with: .white, amount: 0.38)
-        let deep = Self.blend(base, with: .black, amount: 0.22)
 
-        // Doubao / Trae-style simulator cursor: large rounded arrow with a cyan-blue
-        // gradient fill, crisp white rim, soft outer glow and a floating name pill.
-        let scale: CGFloat = 1.9
+        // Android / ChromeOS-style mouse pointer: chubby arrow with every corner
+        // rounded, white glassy fill and a dark charcoal outline, plus the cyan
+        // glow halo so it stays clearly "lit" on any background.
+        let scale: CGFloat = 1.85
         func p(_ dx: CGFloat, _ dy: CGFloat) -> CGPoint {
             // Screen-style offsets (positive dy = downward) -> AppKit (positive y = upward).
             CGPoint(x: tip.x + dx * scale, y: tip.y - dy * scale)
         }
-        let tipPoint = p(0, 0)
-        let tailPoint = p(12.2, 19.2)
-
-        // 1) Soft outer glow so the cursor stays visible on both dark and light windows.
-        //    The glow is static (painted every frame) so it also reads as "lit up".
         let haloCenter = CGPoint(x: tip.x + 6.0 * scale, y: tip.y - 8.5 * scale)
         let haloRadius: CGFloat = 30 * scale * 0.62
         let glowColors = [
-            base.withAlphaComponent(0.55).cgColor,
-            bright.withAlphaComponent(0.26).cgColor,
+            base.withAlphaComponent(0.58).cgColor,
+            bright.withAlphaComponent(0.28).cgColor,
             base.withAlphaComponent(0.0).cgColor
         ] as CFArray
         if let glowSpace = CGColorSpace(name: CGColorSpace.sRGB),
@@ -434,68 +429,98 @@ private final class OverlayView: NSView {
             context.restoreGState()
         }
 
-        // 2) Arrow silhouette.
-        let path = CGMutablePath()
-        path.move(to: p(0, 0))
-        path.addLine(to: p(0, 16.5))
-        path.addLine(to: p(4.3, 12.7))
-        path.addLine(to: p(7.1, 19.2))
-        path.addLine(to: p(9.7, 18.1))
-        path.addLine(to: p(6.8, 11.8))
-        path.addLine(to: p(12.2, 11.8))
-        path.closeSubpath()
+        // Chubby Android-like silhouette (screen offsets, clockwise).
+        let outline: [CGPoint] = [
+            p(0.0, 0.0),    // tip
+            p(0.0, 17.6),   // left bottom
+            p(4.6, 13.6),   // notch left
+            p(7.4, 20.2),   // tail bottom-left
+            p(10.4, 19.0),  // tail bottom-right
+            p(7.5, 12.3),   // notch right
+            p(13.2, 12.3)   // right wing
+        ]
+        let path = Self.roundedPolygon(points: outline, radius: 2.3 * scale)
 
-        // 3) Drop shadow under the arrow.
+        // Drop shadow under the pointer.
         context.saveGState()
-        context.setShadow(offset: CGSize(width: 0, height: -3.0), blur: 9, color: NSColor.black.withAlphaComponent(0.55).cgColor)
-        context.setFillColor(deep.cgColor)
+        context.setShadow(offset: CGSize(width: 0, height: -3.0), blur: 9, color: NSColor.black.withAlphaComponent(0.42).cgColor)
+        context.setFillColor(NSColor(srgbRed: 0.10, green: 0.11, blue: 0.14, alpha: 1.0).cgColor)
         context.addPath(path)
         context.fillPath()
         context.restoreGState()
 
-        // 4) Gradient fill (bright at the tip, deeper toward the tail).
+        // Glassy white-to-light-blue fill.
         context.saveGState()
         context.addPath(path)
         context.clip()
+        let white = NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+        let pale = NSColor(srgbRed: 0.86, green: 0.93, blue: 0.99, alpha: 1.0)
         if let space = CGColorSpace(name: CGColorSpace.sRGB),
            let fill = CGGradient(
                colorsSpace: space,
-               colors: [bright.cgColor, base.cgColor, deep.cgColor] as CFArray,
-               locations: [0.0, 0.55, 1.0]
+               colors: [white.cgColor, white.cgColor, pale.cgColor] as CFArray,
+               locations: [0.0, 0.45, 1.0]
            ) {
-            context.drawLinearGradient(fill, start: tipPoint, end: tailPoint, options: [])
+            context.drawLinearGradient(
+                fill,
+                start: p(1.0, 2.0),
+                end: p(12.0, 19.0),
+                options: []
+            )
         } else {
-            context.setFillColor(base.cgColor)
-            context.fill(CGRect(x: tip.x - 2, y: tip.y - 40, width: 40, height: 44))
+            context.setFillColor(white.cgColor)
+            context.fill(CGRect(x: tip.x - 4, y: tip.y - 48, width: 40, height: 48))
         }
         context.restoreGState()
 
-        // 5) Crisp white rim.
-        context.setStrokeColor(NSColor.white.withAlphaComponent(0.98).cgColor)
-        context.setLineWidth(2.8)
+        // Dark charcoal outline like the Android system pointer.
+        context.setStrokeColor(NSColor(srgbRed: 0.11, green: 0.12, blue: 0.16, alpha: 1.0).cgColor)
+        context.setLineWidth(2.1)
         context.setLineJoin(.round)
         context.setLineCap(.round)
         context.addPath(path)
         context.strokePath()
 
-        // 6) Glassy highlight along the leading edge.
+        // Thin cyan inner rim for the "agent cursor" glow identity.
         context.saveGState()
-        context.setStrokeColor(NSColor.white.withAlphaComponent(0.72).cgColor)
-        context.setLineWidth(1.2)
-        context.move(to: p(2.2, 2.6))
-        context.addLine(to: p(2.2, 11.8))
+        context.addPath(path)
+        context.clip()
+        context.setStrokeColor(base.withAlphaComponent(0.55).cgColor)
+        context.setLineWidth(3.4)
+        context.addPath(path)
         context.strokePath()
-        context.restoreGState()
-
-        // 7) Bright tip sparkle.
-        context.saveGState()
-        context.setFillColor(NSColor.white.withAlphaComponent(0.95).cgColor)
-        context.fillEllipse(in: CGRect(x: tipPoint.x - 2.0, y: tipPoint.y - 2.0, width: 4.0, height: 4.0))
         context.restoreGState()
 
         if let label, !label.isEmpty {
             drawCursorLabel(label, tip: tip, color: color, fontSize: fontSize)
         }
+    }
+
+    /// Builds a closed path whose corners are rounded with quadratic curves.
+    private static func roundedPolygon(points: [CGPoint], radius: CGFloat) -> CGPath {
+        guard points.count >= 3 else { return CGMutablePath() }
+        let path = CGMutablePath()
+        let count = points.count
+        for i in 0..<count {
+            let current = points[i]
+            let prev = points[(i - 1 + count) % count]
+            let next = points[(i + 1) % count]
+            let v1 = CGPoint(x: prev.x - current.x, y: prev.y - current.y)
+            let v2 = CGPoint(x: next.x - current.x, y: next.y - current.y)
+            let len1 = max(hypot(v1.x, v1.y), 0.001)
+            let len2 = max(hypot(v2.x, v2.y), 0.001)
+            let r = min(radius, len1 / 2, len2 / 2)
+            let startPoint = CGPoint(x: current.x + v1.x / len1 * r, y: current.y + v1.y / len1 * r)
+            let endPoint = CGPoint(x: current.x + v2.x / len2 * r, y: current.y + v2.y / len2 * r)
+            if i == 0 {
+                path.move(to: startPoint)
+            } else {
+                path.addLine(to: startPoint)
+            }
+            path.addQuadCurve(to: endPoint, control: current)
+        }
+        path.closeSubpath()
+        return path
     }
 
     private static func blend(_ color: NSColor, with other: NSColor, amount: CGFloat) -> NSColor {
