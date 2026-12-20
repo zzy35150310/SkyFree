@@ -627,6 +627,10 @@ private struct PermissionsPopover: View {
                         .controlSize(.small)
                 }
             }
+            Text(L10n.t("提示：在系统设置里打开开关后，如果状态仍显示未授权，请完全退出并重新打开 SkyFree。", "Tip: after turning the switch on in System Settings, if the status still shows not granted, quit and reopen SkyFree."))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
         .frame(width: 460)
