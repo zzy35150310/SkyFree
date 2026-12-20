@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """Generate the SkyFree app icon (.png + .icns) with Pillow.
 
-Design: macOS-style rounded square, sky gradient (cyan -> blue -> violet),
-glassy highlight, white paper-plane wing + small cursor spark.
+Design: macOS-style rounded square with a deep night-sky gradient and the
+Doubao-style simulated pointer — a paper-plane arrow whose three corners are
+all rounded, fading from vivid blue at the tip to white at the tail.
+The outline points are the same traced design-grid points used by the
+ThunderCore virtual cursor (`DoubaoCursorShape` in Overlay.swift).
 """
 from __future__ import annotations
 
-import math
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
 RES_DIR = ROOT / "apps" / "macos" / "Resources"
@@ -20,15 +21,32 @@ ICONSET = RES_DIR / "AppIcon.iconset"
 SIZE = 1024
 SS = 2  # supersampling
 
+# --- Doubao-style pointer geometry (256x256 design grid, y down) -----------
+DESIGN_HEIGHT = 136.3
+OUTLINE = [
+    (75.17, 61.00), (79.00, 60.79), (83.00, 61.74),
+    (191.00, 111.71), (195.48, 115.00), (198.26, 119.00),
+    (199.42, 123.00), (199.30, 128.00), (197.12, 133.00),
+    (193.00, 137.14), (188.00, 139.31), (155.00, 147.69),
+    (151.00, 149.66), (147.00, 153.04), (143.62, 158.00),
+    (131.25, 190.00), (127.74, 194.00), (124.00, 196.28),
+    (119.00, 197.08), (114.00, 196.08), (109.45, 193.00),
+    (106.55, 189.00), (64.72, 81.00), (63.56, 74.00),
+    (64.79, 69.00), (69.00, 63.66),
+]
+
+CURSOR_BLUE = (36, 128, 252)     # #2480FC at the tip
+CURSOR_WHITE = (245, 248, 253)   # #F5F8FD at the tail
+
 
 def _lerp(a, b, t):
     return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(len(a)))
 
 
 def _gradient(size: int) -> Image.Image:
-    top = (86, 214, 255)      # sky cyan
-    mid = (58, 130, 246)      # blue
-    bottom = (124, 92, 255)   # violet
+    top = (9, 24, 74)        # deep night sky
+    mid = (18, 50, 148)      # cobalt
+    bottom = (30, 84, 214)   # sky blue
     img = Image.new("RGB", (size, size))
     px = img.load()
     for y in range(size):
@@ -46,71 +64,127 @@ def _rounded_mask(size: int, radius: int) -> Image.Image:
     return mask
 
 
+def _catmull_rom_closed(points, steps: int = 24, alpha: float = 0.5):
+    """Sample the closed centripetal Catmull-Rom spline (alpha = 0.5) used by
+    Overlay.swift's `DoubaoCursorShape.smoothClosedPath` (Barry-Goldman form).
+    Centripetal spacing keeps tight rounded corners free of overshoot loops."""
+    n = len(points)
+    out = []
+    for i in range(n):
+        p0 = points[(i - 1) % n]
+        p1 = points[i]
+        p2 = points[(i + 1) % n]
+        p3 = points[(i + 2) % n]
+
+        def knot(a, b, t):
+            return t + max(((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5, 1e-6) ** alpha
+
+        t0 = 0.0
+        t1 = knot(p0, p1, t0)
+        t2 = knot(p1, p2, t1)
+        t3 = knot(p2, p3, t2)
+        for j in range(steps):
+            t = t1 + (t2 - t1) * j / steps
+
+            def mix(a, b, ta, tb):
+                w = (t - ta) / (tb - ta)
+                return (a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w)
+
+            a1 = mix(p0, p1, t0, t1)
+            a2 = mix(p1, p2, t1, t2)
+            a3 = mix(p2, p3, t2, t3)
+            b1 = mix(a1, a2, t0, t2)
+            b2 = mix(a2, a3, t1, t3)
+            out.append(mix(b1, b2, t1, t2))
+    return out
+
+
+def _cursor_layout(size: int, height_ratio: float = 0.633):
+    """Maps design-grid points to canvas pixels, centred on the canvas."""
+    xs = [p[0] for p in OUTLINE]
+    ys = [p[1] for p in OUTLINE]
+    cx = (min(xs) + max(xs)) / 2.0
+    cy = (min(ys) + max(ys)) / 2.0
+    scale = (size * height_ratio) / DESIGN_HEIGHT
+    ox, oy = size / 2.0, size / 2.0
+
+    def to_canvas(pt):
+        return (ox + (pt[0] - cx) * scale, oy + (pt[1] - cy) * scale)
+
+    return to_canvas, oy, cy, scale
+
+
 def render(size: int = SIZE) -> Image.Image:
     s = size * SS
     base = _gradient(s).convert("RGBA")
 
-    # Soft radial glow top-left
+    # Soft sky glow from the top-left corner.
     glow = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     gd = ImageDraw.Draw(glow)
-    gd.ellipse([-s * 0.35, -s * 0.45, s * 0.75, s * 0.55], fill=(255, 255, 255, 90))
+    gd.ellipse([-s * 0.35, -s * 0.45, s * 0.75, s * 0.55], fill=(120, 200, 255, 70))
     glow = glow.filter(ImageFilter.GaussianBlur(s * 0.12))
     base = Image.alpha_composite(base, glow)
 
-    draw = ImageDraw.Draw(base)
+    to_canvas, oy, cy, scale = _cursor_layout(s)
+    dense = [to_canvas(p) for p in _catmull_rom_closed(OUTLINE)]
 
-    # Paper-plane wing (stylized "free sky" flight), white with soft shadow
-    cx, cy = s * 0.5, s * 0.52
-    p_nose = (s * 0.80, s * 0.26)
-    p_left = (s * 0.20, s * 0.46)
-    p_fold = (s * 0.50, s * 0.60)
-    p_tail = (s * 0.40, s * 0.82)
-    p_wing = (s * 0.62, s * 0.66)
+    # Pointer silhouette mask.
+    mask = Image.new("L", (s, s), 0)
+    ImageDraw.Draw(mask).polygon(dense, fill=255)
 
-    shadow = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(shadow)
-    off = s * 0.025
-    plane = [p_nose, p_left, p_fold, p_tail, p_wing]
-    sd.polygon([(x, y + off) for x, y in plane], fill=(10, 30, 90, 120))
-    shadow = shadow.filter(ImageFilter.GaussianBlur(s * 0.03))
-    base = Image.alpha_composite(base, shadow)
-    draw = ImageDraw.Draw(base)
+    # 1. Soft blue halo behind the pointer.
+    halo = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    hd = ImageDraw.Draw(halo)
+    hx, hy = to_canvas((131.5, 128.9))
+    hr = s * 0.30
+    hd.ellipse([hx - hr, hy - hr, hx + hr, hy + hr], fill=(70, 150, 255, 110))
+    halo = halo.filter(ImageFilter.GaussianBlur(s * 0.075))
+    base = Image.alpha_composite(base, halo)
 
-    draw.polygon(plane, fill=(255, 255, 255, 245))
-    # fold shading
-    draw.polygon([p_fold, p_nose, p_wing], fill=(214, 236, 255, 255))
-    draw.line([p_left, p_fold, p_nose], fill=(255, 255, 255, 255), width=int(s * 0.012), joint="curve")
+    # 2. Drop shadow under the pointer.
+    shadow_alpha = mask.filter(ImageFilter.GaussianBlur(s * 0.022))
+    shadow_alpha = shadow_alpha.point(lambda v: int(v * 0.55))
+    shadow = Image.new("RGBA", (s, s), (4, 10, 32, 0))
+    shadow.putalpha(shadow_alpha)
+    shifted = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    shifted.paste(shadow, (0, int(s * 0.022)), shadow)
+    base = Image.alpha_composite(base, shifted)
 
-    # Cursor spark (small rounded pointer) bottom-right of the plane
-    kx, ky = s * 0.70, s * 0.66
-    k = s * 0.10
-    cursor = [
-        (kx, ky),
-        (kx, ky + k * 1.55),
-        (kx + k * 0.42, ky + k * 1.18),
-        (kx + k * 0.72, ky + k * 1.80),
-        (kx + k * 0.98, ky + k * 1.66),
-        (kx + k * 0.68, ky + k * 1.05),
-        (kx + k * 1.20, ky + k * 1.02),
-    ]
-    csh = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    ImageDraw.Draw(csh).polygon([(x + s * 0.012, y + s * 0.016) for x, y in cursor], fill=(10, 20, 70, 120))
-    csh = csh.filter(ImageFilter.GaussianBlur(s * 0.018))
-    base = Image.alpha_composite(base, csh)
-    draw = ImageDraw.Draw(base)
-    draw.polygon(cursor, fill=(255, 255, 255, 250))
-    draw.line(cursor + [cursor[0]], fill=(120, 190, 255, 255), width=int(s * 0.010), joint="curve")
+    # 3. Blue -> white gradient fill, following the design grid's vertical fade
+    #    (blue reaches full strength ~15% down the shape, white by ~95%).
+    grad = Image.new("RGBA", (s, s))
+    gpx = grad.load()
+    y_top = to_canvas((131.5, 82.0))[1]
+    y_bottom = to_canvas((131.5, 190.0))[1]
+    for y in range(s):
+        t = (y - y_top) / max(y_bottom - y_top, 1e-6)
+        t = max(0.0, min(1.0, t))
+        color = _lerp(CURSOR_BLUE, CURSOR_WHITE, t) + (255,)
+        for x in range(s):
+            gpx[x, y] = color
+    base.paste(grad, (0, 0), mask)
 
-    # Glass rim highlight
-    rim = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    rd = ImageDraw.Draw(rim)
-    rd.rounded_rectangle([s * 0.02, s * 0.02, s * 0.98, s * 0.98], radius=int(s * 0.22),
-                         outline=(255, 255, 255, 110), width=int(s * 0.012))
-    base = Image.alpha_composite(base, rim)
+    # 4. Glassy inner rim highlight along the silhouette (inset band, so the
+    #    rounded corners stay crisp without line-join spikes).
+    band = max(3, int(s * 0.0085))
+    if band % 2 == 0:
+        band += 1
+    eroded = mask.filter(ImageFilter.MinFilter(band))
+    rim = ImageChops.subtract(mask, eroded)
+    rim_layer = Image.new("RGBA", (s, s), (255, 255, 255, 0))
+    rim_layer.putalpha(rim.point(lambda v: int(v * 0.55)))
+    base = Image.alpha_composite(base, rim_layer)
 
-    # macOS squircle mask
-    mask = _rounded_mask(s, int(s * 0.225))
-    base.putalpha(mask)
+    # Glass rim on the rounded-square edge.
+    edge = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    ed = ImageDraw.Draw(edge)
+    ed.rounded_rectangle([s * 0.02, s * 0.02, s * 0.98, s * 0.98], radius=int(s * 0.205),
+                         outline=(190, 225, 255, 70), width=int(s * 0.010))
+    base = Image.alpha_composite(base, edge)
+
+    # macOS squircle mask.
+    squircle = _rounded_mask(s, int(s * 0.225))
+    base.putalpha(squircle)
     return base.resize((size, size), Image.LANCZOS)
 
 

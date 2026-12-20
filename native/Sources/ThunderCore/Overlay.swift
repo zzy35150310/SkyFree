@@ -275,12 +275,98 @@ public enum OverlayColor {
     }
 }
 
+/// Geometry of the Doubao-style simulated pointer: a paper-plane arrow whose
+/// three corners (tip, right wing, bottom tail) are rounded and whose body
+/// fades from vivid blue at the tip to white at the tail.
+/// Outline points are traced in a 256×256 design grid (origin top-left, y down).
+public enum DoubaoCursorShape {
+    public static let designHotspot = CGPoint(x: 68.0, y: 65.0)
+    public static let designHeight: CGFloat = 136.3
+    public static let defaultHeight: CGFloat = 36.0
+
+    public static let outline: [CGPoint] = [
+        CGPoint(x: 75.17, y: 61.00), CGPoint(x: 79.00, y: 60.79), CGPoint(x: 83.00, y: 61.74),
+        CGPoint(x: 191.00, y: 111.71), CGPoint(x: 195.48, y: 115.00), CGPoint(x: 198.26, y: 119.00),
+        CGPoint(x: 199.42, y: 123.00), CGPoint(x: 199.30, y: 128.00), CGPoint(x: 197.12, y: 133.00),
+        CGPoint(x: 193.00, y: 137.14), CGPoint(x: 188.00, y: 139.31), CGPoint(x: 155.00, y: 147.69),
+        CGPoint(x: 151.00, y: 149.66), CGPoint(x: 147.00, y: 153.04), CGPoint(x: 143.62, y: 158.00),
+        CGPoint(x: 131.25, y: 190.00), CGPoint(x: 127.74, y: 194.00), CGPoint(x: 124.00, y: 196.28),
+        CGPoint(x: 119.00, y: 197.08), CGPoint(x: 114.00, y: 196.08), CGPoint(x: 109.45, y: 193.00),
+        CGPoint(x: 106.55, y: 189.00), CGPoint(x: 64.72, y: 81.00), CGPoint(x: 63.56, y: 74.00),
+        CGPoint(x: 64.79, y: 69.00), CGPoint(x: 69.00, y: 63.66)
+    ]
+
+    /// Closed pointer outline anchored at `tip` (AppKit coordinates, y up).
+    public static func path(tip: CGPoint, height: CGFloat = defaultHeight) -> CGPath {
+        let scale = height / designHeight
+        let points = outline.map { point in
+            CGPoint(
+                x: tip.x + (point.x - designHotspot.x) * scale,
+                y: tip.y - (point.y - designHotspot.y) * scale
+            )
+        }
+        return smoothClosedPath(points)
+    }
+
+    /// Smooth closed curve through all points: centripetal Catmull-Rom
+    /// (alpha = 0.5, Barry-Goldman form) emitted as cubic Béziers. Centripetal
+    /// knot spacing keeps the three tight rounded corners free of overshoot.
+    public static func smoothClosedPath(_ points: [CGPoint]) -> CGPath {
+        let path = CGMutablePath()
+        let count = points.count
+        guard count >= 3 else { return path }
+        let alpha: CGFloat = 0.5
+
+        func knot(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGFloat {
+            t + pow(max(hypot(b.x - a.x, b.y - a.y), 1e-6), alpha)
+        }
+        func mix(_ a: CGPoint, _ b: CGPoint, _ ta: CGFloat, _ tb: CGFloat, _ t: CGFloat) -> CGPoint {
+            let w = (t - ta) / (tb - ta)
+            return CGPoint(x: a.x + (b.x - a.x) * w, y: a.y + (b.y - a.y) * w)
+        }
+        func evaluate(_ p0: CGPoint, _ p1: CGPoint, _ p2: CGPoint, _ p3: CGPoint,
+                      _ t0: CGFloat, _ t1: CGFloat, _ t2: CGFloat, _ t3: CGFloat,
+                      _ t: CGFloat) -> CGPoint {
+            let a1 = mix(p0, p1, t0, t1, t)
+            let a2 = mix(p1, p2, t1, t2, t)
+            let a3 = mix(p2, p3, t2, t3, t)
+            let b1 = mix(a1, a2, t0, t2, t)
+            let b2 = mix(a2, a3, t1, t3, t)
+            return mix(b1, b2, t1, t2, t)
+        }
+
+        path.move(to: points[0])
+        for i in 0..<count {
+            let p0 = points[(i - 1 + count) % count]
+            let p1 = points[i]
+            let p2 = points[(i + 1) % count]
+            let p3 = points[(i + 2) % count]
+            let t0: CGFloat = 0
+            let t1 = knot(p0, p1, t0)
+            let t2 = knot(p1, p2, t1)
+            let t3 = knot(p2, p3, t2)
+            let qA = evaluate(p0, p1, p2, p3, t0, t1, t2, t3, t1 + (t2 - t1) / 3.0)
+            let qB = evaluate(p0, p1, p2, p3, t0, t1, t2, t3, t1 + (t2 - t1) * 2.0 / 3.0)
+            // Recover cubic Bézier controls from the 1/3 and 2/3 samples.
+            let u = CGPoint(x: qA.x - (8.0 / 27.0) * p1.x - (1.0 / 27.0) * p2.x,
+                            y: qA.y - (8.0 / 27.0) * p1.y - (1.0 / 27.0) * p2.y)
+            let v = CGPoint(x: qB.x - (1.0 / 27.0) * p1.x - (8.0 / 27.0) * p2.x,
+                            y: qB.y - (1.0 / 27.0) * p1.y - (8.0 / 27.0) * p2.y)
+            let c1 = CGPoint(x: 3.0 * u.x - 1.5 * v.x, y: 3.0 * u.y - 1.5 * v.y)
+            let c2 = CGPoint(x: 3.0 * v.x - 1.5 * u.x, y: 3.0 * v.y - 1.5 * u.y)
+            path.addCurve(to: p2, control1: c1, control2: c2)
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
 private final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
 
-private final class OverlayView: NSView {
+final class OverlayView: NSView {
     var annotations: [OverlayAnnotation] = []
     var primaryHeight: CGFloat = 0
     var screenFrame: CGRect = .zero
@@ -399,94 +485,73 @@ private final class OverlayView: NSView {
 
     private func drawCursor(at tip: CGPoint, color: NSColor, label: String?, fontSize: Double) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        let base = color.usingColorSpace(.sRGB) ?? color
-        let bright = Self.blend(base, with: .white, amount: 0.38)
+        let height = DoubaoCursorShape.defaultHeight
+        let scale = height / DoubaoCursorShape.designHeight
+        let path = DoubaoCursorShape.path(tip: tip, height: height)
 
-        // Android / ChromeOS-style mouse pointer: chubby arrow with every corner
-        // rounded, white glassy fill and a dark charcoal outline, plus the cyan
-        // glow halo so it stays clearly "lit" on any background.
-        let scale: CGFloat = 1.85
+        // Design-grid point (256×256, y down) -> AppKit point anchored at tip.
         func p(_ dx: CGFloat, _ dy: CGFloat) -> CGPoint {
-            // Screen-style offsets (positive dy = downward) -> AppKit (positive y = upward).
-            CGPoint(x: tip.x + dx * scale, y: tip.y - dy * scale)
+            CGPoint(
+                x: tip.x + (dx - DoubaoCursorShape.designHotspot.x) * scale,
+                y: tip.y - (dy - DoubaoCursorShape.designHotspot.y) * scale
+            )
         }
-        let haloCenter = CGPoint(x: tip.x + 6.0 * scale, y: tip.y - 8.5 * scale)
-        let haloRadius: CGFloat = 30 * scale * 0.62
+
+        // 1. Soft blue halo keeps the pointer readable on dark wallpapers.
+        let haloCenter = p(120, 130)
+        let haloRadius = 118 * scale
         let glowColors = [
-            base.withAlphaComponent(0.58).cgColor,
-            bright.withAlphaComponent(0.28).cgColor,
-            base.withAlphaComponent(0.0).cgColor
+            NSColor(srgbRed: 0.16, green: 0.52, blue: 1.0, alpha: 0.32).cgColor,
+            NSColor(srgbRed: 0.16, green: 0.52, blue: 1.0, alpha: 0.11).cgColor,
+            NSColor(srgbRed: 0.16, green: 0.52, blue: 1.0, alpha: 0.0).cgColor
         ] as CFArray
         if let glowSpace = CGColorSpace(name: CGColorSpace.sRGB),
-           let glow = CGGradient(colorsSpace: glowSpace, colors: glowColors, locations: [0.0, 0.45, 1.0]) {
+           let glow = CGGradient(colorsSpace: glowSpace, colors: glowColors, locations: [0.0, 0.55, 1.0]) {
             context.saveGState()
             context.drawRadialGradient(
                 glow,
                 startCenter: haloCenter, startRadius: 0,
                 endCenter: haloCenter, endRadius: haloRadius,
-                options: [.drawsAfterEndLocation]
+                options: []
             )
             context.restoreGState()
         }
 
-        // Chubby Android-like silhouette (screen offsets, clockwise).
-        let outline: [CGPoint] = [
-            p(0.0, 0.0),    // tip
-            p(0.0, 17.6),   // left bottom
-            p(4.6, 13.6),   // notch left
-            p(7.4, 20.2),   // tail bottom-left
-            p(10.4, 19.0),  // tail bottom-right
-            p(7.5, 12.3),   // notch right
-            p(13.2, 12.3)   // right wing
-        ]
-        let path = Self.roundedPolygon(points: outline, radius: 2.3 * scale)
-
-        // Drop shadow under the pointer.
+        // 2. Drop shadow under the pointer.
         context.saveGState()
-        context.setShadow(offset: CGSize(width: 0, height: -3.0), blur: 9, color: NSColor.black.withAlphaComponent(0.42).cgColor)
-        context.setFillColor(NSColor(srgbRed: 0.10, green: 0.11, blue: 0.14, alpha: 1.0).cgColor)
+        context.setShadow(offset: CGSize(width: 0, height: -2.4), blur: 7.0,
+                          color: NSColor.black.withAlphaComponent(0.38).cgColor)
+        context.setFillColor(NSColor(srgbRed: 0.14, green: 0.50, blue: 0.99, alpha: 1.0).cgColor)
         context.addPath(path)
         context.fillPath()
         context.restoreGState()
 
-        // Glassy white-to-light-blue fill.
+        // 3. Doubao-style blue-to-white gradient fill, clipped to the pointer.
         context.saveGState()
         context.addPath(path)
         context.clip()
-        let white = NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
-        let pale = NSColor(srgbRed: 0.86, green: 0.93, blue: 0.99, alpha: 1.0)
-        if let space = CGColorSpace(name: CGColorSpace.sRGB),
+        let topBlue = NSColor(srgbRed: 36.0 / 255.0, green: 128.0 / 255.0, blue: 252.0 / 255.0, alpha: 1.0)
+        let snowWhite = NSColor(srgbRed: 245.0 / 255.0, green: 248.0 / 255.0, blue: 253.0 / 255.0, alpha: 1.0)
+        if let fillSpace = CGColorSpace(name: CGColorSpace.sRGB),
            let fill = CGGradient(
-               colorsSpace: space,
-               colors: [white.cgColor, white.cgColor, pale.cgColor] as CFArray,
-               locations: [0.0, 0.45, 1.0]
+               colorsSpace: fillSpace,
+               colors: [topBlue.cgColor, snowWhite.cgColor] as CFArray,
+               locations: [0.0, 1.0]
            ) {
             context.drawLinearGradient(
                 fill,
-                start: p(1.0, 2.0),
-                end: p(12.0, 19.0),
-                options: []
+                start: p(78, 82),
+                end: p(122, 190),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
             )
         } else {
-            context.setFillColor(white.cgColor)
-            context.fill(CGRect(x: tip.x - 4, y: tip.y - 48, width: 40, height: 48))
+            context.setFillColor(snowWhite.cgColor)
+            context.fill(bounds)
         }
-        context.restoreGState()
-
-        // Dark charcoal outline like the Android system pointer.
-        context.setStrokeColor(NSColor(srgbRed: 0.11, green: 0.12, blue: 0.16, alpha: 1.0).cgColor)
-        context.setLineWidth(2.1)
+        // Glassy inner rim highlight along the silhouette.
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.55).cgColor)
+        context.setLineWidth(max(1.1, 1.4 * scale))
         context.setLineJoin(.round)
-        context.setLineCap(.round)
-        context.addPath(path)
-        context.strokePath()
-
-        // Thin cyan inner rim for the "agent cursor" glow identity.
-        context.saveGState()
-        context.addPath(path)
-        context.clip()
-        context.setStrokeColor(base.withAlphaComponent(0.55).cgColor)
-        context.setLineWidth(3.4)
         context.addPath(path)
         context.strokePath()
         context.restoreGState()
@@ -494,33 +559,6 @@ private final class OverlayView: NSView {
         if let label, !label.isEmpty {
             drawCursorLabel(label, tip: tip, color: color, fontSize: fontSize)
         }
-    }
-
-    /// Builds a closed path whose corners are rounded with quadratic curves.
-    private static func roundedPolygon(points: [CGPoint], radius: CGFloat) -> CGPath {
-        guard points.count >= 3 else { return CGMutablePath() }
-        let path = CGMutablePath()
-        let count = points.count
-        for i in 0..<count {
-            let current = points[i]
-            let prev = points[(i - 1 + count) % count]
-            let next = points[(i + 1) % count]
-            let v1 = CGPoint(x: prev.x - current.x, y: prev.y - current.y)
-            let v2 = CGPoint(x: next.x - current.x, y: next.y - current.y)
-            let len1 = max(hypot(v1.x, v1.y), 0.001)
-            let len2 = max(hypot(v2.x, v2.y), 0.001)
-            let r = min(radius, len1 / 2, len2 / 2)
-            let startPoint = CGPoint(x: current.x + v1.x / len1 * r, y: current.y + v1.y / len1 * r)
-            let endPoint = CGPoint(x: current.x + v2.x / len2 * r, y: current.y + v2.y / len2 * r)
-            if i == 0 {
-                path.move(to: startPoint)
-            } else {
-                path.addLine(to: startPoint)
-            }
-            path.addQuadCurve(to: endPoint, control: current)
-        }
-        path.closeSubpath()
-        return path
     }
 
     private static func blend(_ color: NSColor, with other: NSColor, amount: CGFloat) -> NSColor {

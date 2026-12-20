@@ -115,7 +115,7 @@ uv run python scripts/overlay_demo.py
 用于让用户看到 Agent 正在操作哪里，避免“不知道它在干啥”。
 
 - 标注类型：`kind: "cursor"`（`x`/`y` 全局左上原点，`label` 可选，`color` 可选，默认青色）。
-- 样式：Figma/Linear 风格的圆角箭头 + 白色描边 + 柔和阴影 + 胶囊标签。
+- 样式：豆包模拟鼠标同款——三个圆角的纸飞机箭头，尖端蓝色（`#2480FC`）向尾部渐变为白色（`#F5F8FD`），带柔和蓝色光晕与阴影；`color` 只用于胶囊标签配色。路径由 `DoubaoCursorShape`（`Overlay.swift`）按 256×256 设计稿的 26 个描点用向心 Catmull-Rom 生成，高度 36pt，热点在左上圆角尖端。
 - 原地更新：`overlay_cursor`（`id` 默认 `agent`，可同时显示多个光标）。
 - 动画：`overlay_cursor_animate`（`id`、`points`、`duration_ms`、`label`、`color`），60Hz 插值移动。
 - 清除：`overlay_cursors_clear`。

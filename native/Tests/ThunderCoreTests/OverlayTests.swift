@@ -147,4 +147,37 @@ final class OverlayTests: XCTestCase {
         XCTAssertEqual(annotation.label, "SkyFree")
         XCTAssertEqual(annotation.color, "cyan")
     }
+
+    func testDoubaoCursorAnchorsAtTip() {
+        let tip = CGPoint(x: 100, y: 100)
+        let path = DoubaoCursorShape.path(tip: tip)
+        let box = path.boundingBoxOfPath
+        // 36pt tall pointer, hotspot at the rounded top-left tip:
+        // extends ~1pt left/up of the tip and ~35pt right/down.
+        XCTAssertEqual(box.minX, tip.x - 1.2, accuracy: 1.0)
+        XCTAssertEqual(box.maxX, tip.x + 34.7, accuracy: 1.2)
+        XCTAssertEqual(box.minY, tip.y - 34.9, accuracy: 1.2)
+        XCTAssertEqual(box.maxY, tip.y + 1.2, accuracy: 1.0)
+        XCTAssertGreaterThan(box.height, 34.0)
+    }
+
+    @MainActor
+    func testCursorRenderPreview() throws {
+        let frame = CGRect(x: 0, y: 0, width: 360, height: 150)
+        let view = OverlayView(frame: frame)
+        view.primaryHeight = frame.height
+        view.screenFrame = frame
+        view.annotations = [
+            OverlayAnnotation(kind: .cursor, x: 48, y: 96, label: "SkyFree", color: "cyan")
+        ]
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            XCTFail("no bitmap rep")
+            return
+        }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("skyfree-cursor-preview.png")
+        try data.write(to: url)
+        XCTAssertGreaterThan(data.count, 1000)
+    }
 }
