@@ -264,12 +264,16 @@ async def run_task(
 ) -> int:
     # Fast path: local video editing via ffmpeg (no LLM, no screen control).
     try:
-        from services.agent.skills.video_edit import execute_video_task, is_video_task
+        from services.agent.skills.video_edit import is_video_task
+        from services.agent.skills.video_pipeline import execute_video_task_smart
         if is_video_task(task):
-            print(f"[plan] video-edit task: {task}", flush=True)
-            result = execute_video_task(task)
+            print(f"[plan] skill=video-editor task: {task}", flush=True)
+            result = execute_video_task_smart(task)
             if result and result.get("ok"):
-                print(f"[result] 完成：已生成 {result.get('output')}", flush=True)
+                outs = result.get("outputs") or [result.get("output")]
+                print(f"[result] 完成：{result.get('summary') or '视频处理完成'} → {result.get('output')}", flush=True)
+                if len(outs) > 1:
+                    print(f"[notice] 共生成 {len(outs)} 个文件：{', '.join(str(o) for o in outs)}", flush=True)
                 return 0
             detail = (result or {}).get("error") or "视频任务失败"
             print(f"[result] 未完成：{detail}", flush=True)

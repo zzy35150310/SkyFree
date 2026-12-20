@@ -49,3 +49,11 @@ uv run python scripts/agent_pipeline_smoke.py  # 连续视频小模型 + 子智�
 - **AI 助手模式**：非桌面指令（闲聊、问答、写作）走 `services/agent/chat.py`，DeepSeek 回答并保留最近对话；桌面/视频指令才进入操控循环
 - **视频剪辑技能**：`services/agent/skills/video_edit.py`（ffmpeg/ffprobe）支持裁剪、拼接、提取音频、转 GIF、压缩、缩放、加字幕、截帧、变速；自然语言如“把桌面最新视频剪成前 5 秒”
 - **平滑鼠标**：虚拟光标与真实指针共用一条 20 点贝塞尔弧线 + smoothstep 缓动（220–650ms，按距离自适应），不再直线瞬移
+
+## 视频剪辑 Skill（2026-12-20）
+- `skills/video-editor/SKILL.md`：技能清单，告诉模型什么时候触发、怎么拆步骤、有哪些操作
+- `services/agent/skills/registry.py`：SKILL.md 发现/匹配
+- `services/agent/skills/video_pipeline.py`：DeepSeek 多步规划（trim→compress→gif 链式） + 规则兜底
+- `services/agent/skills/video_extra.py`：crop / rotate / flip / mute / add_music / volume
+- MCP 新增工具：`video_info`、`video_edit`
+- 文档：`docs/video-skill.md`

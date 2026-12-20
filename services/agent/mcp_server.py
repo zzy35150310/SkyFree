@@ -274,6 +274,24 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {"ms": {"type": "integer", "default": 200}},
         },
     },
+    {
+        "name": "video_info",
+        "description": "Probe a local video file (duration, width, height, fps, audio) with ffprobe.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "video_edit",
+        "description": "Edit a local video with ffmpeg using natural language (trim, concat, compress, gif, subtitles, speed, crop, rotate, mute, add_music...).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"task": {"type": "string", "description": "e.g. 把 /path/a.mp4 剪成前 5 秒并压缩"}},
+            "required": ["task"],
+        },
+    },
 ]
 
 
@@ -355,6 +373,16 @@ class MCPServer:
             ms = int(args.get("ms", 200))
             time.sleep(max(0, ms) / 1000.0)
             return {"content": [_text_content(f"waited {ms}ms")]}
+        if name == "video_info":
+            from services.agent.skills.video_edit import ffprobe_metadata
+            meta = ffprobe_metadata(str(args["path"]))
+            return {"content": [_text_content(json.dumps(meta, ensure_ascii=False))]}
+        if name == "video_edit":
+            from services.agent.skills.video_pipeline import execute_video_task_smart
+            result = execute_video_task_smart(str(args["task"]))
+            if result is None:
+                return {"content": [_text_content("error: not a video editing task")], "isError": True}
+            return {"content": [_text_content(json.dumps(result, ensure_ascii=False))]}
 
         action = self._to_action(name, args)
         data = self.client.request("exec", {"action": action})
