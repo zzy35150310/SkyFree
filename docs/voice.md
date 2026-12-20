@@ -14,7 +14,7 @@ flowchart LR
     AEC --> VAD[VAD<br/>Energy / Silero / sherpa-onnx]
     VAD -->|speech_start| GATE{状态机}
     VAD -->|speech_end 300-500ms| ASR[ASR<br/>Apple Speech / sherpa-onnx / SenseVoice]
-    ASR --> KWS[KWS 文本匹配<br/>雷霆/小雷/停/暂停]
+    ASR --> KWS[KWS 文本匹配<br/>SkyFree/小飞/停/暂停]
     KWS -->|wake| CMD[命令文本]
     KWS -->|interrupt| BARGE[barge-in 取消 TTS]
     CMD --> LLM[on_command 回调]
@@ -44,7 +44,7 @@ stateDiagram-v2
 输入模式：
 
 - **PTT**（`InputMode.PTT`）：`push_to_talk_start()` 录音，`push_to_talk_end()` 转写并执行，不要求唤醒词。
-- **唤醒词**（`InputMode.WAKE_WORD`）：文本级匹配 `雷霆` / `小雷`，剥离唤醒词后的剩余文本作为命令；仅唤醒词无命令时保持聆听。
+- **唤醒词**（`InputMode.WAKE_WORD`）：文本级匹配 `SkyFree` / `小飞`，剥离唤醒词后的剩余文本作为命令；仅唤醒词无命令时保持聆听。
 - **VAD 端点**（`InputMode.VAD`，可叠加 `require_wake_word`）：`EnergyVAD` 默认静音 400ms 判定句尾，可配置 300–500ms。
 
 ## 选型对比

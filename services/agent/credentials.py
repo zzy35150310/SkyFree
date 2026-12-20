@@ -1,4 +1,4 @@
-"""Local credential loading for SkyFree / thunder-agent.
+"""Local credential loading for SkyFree / skyfree.
 
 Priority:
   1. environment variable ``DEEPSEEK_API_KEY``

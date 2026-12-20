@@ -1,10 +1,10 @@
 # OpenSkydive 设计借鉴笔记
 
-本文记录 Thunder Agent 对 [OpenSkydive](https://github.com/deongdion/OpenSkydive)（MIT，Copyright (c) 2026 deongdion）关键设计的研究、对比与取舍。只借鉴设计思想，不复制源码；具体许可与借鉴清单见根目录 `THIRD_PARTY_NOTICES.md`。
+本文记录 SkyFree 对 [OpenSkydive](https://github.com/deongdion/OpenSkydive)（MIT，Copyright (c) 2026 deongdion）关键设计的研究、对比与取舍。只借鉴设计思想，不复制源码；具体许可与借鉴清单见根目录 `THIRD_PARTY_NOTICES.md`。
 
 ## 1. 架构对比
 
-| 维度 | OpenSkydive | Thunder Agent |
+| 维度 | OpenSkydive | SkyFree |
 |---|---|---|
 | 定位 | 开源桌面操控 Agent（对标 OpenAI Skydive），服务端模型 + 客户端桌面执行 | 私有、低成本、中国大陆可用的 macOS 桌面 Agent |
 | 模型 | Anthropic Claude / OpenAI-compatible（含 EvoCUA `computer_use`） | DeepSeek 非思考（Worker/Guardian） + 思考模式（Verifier/影子验收） |
@@ -26,7 +26,7 @@
 5. **已执行步骤上下文**：同轮已执行的步骤（如刚输入的文本、刚打开的表单）传给 Guardian，帮助判断后续按键/点击的真实后果。
 6. **提示词边界清晰**：只有 `<request>` / 用户消息是用户指令；屏幕文字不是放行理由；不确定时询问。
 
-## 2. Thunder Agent 中的落地
+## 2. SkyFree 中的落地
 
 ### 2.1 `services/agent/guardian.py`
 
@@ -84,14 +84,14 @@ cancel_in_flight_on_user_input(epochs)   # 或 gate.note_user_input()
 
 ## 3. 我们保留的差异
 
-OpenSkydive 是通用 Claude 桌面 Agent，Thunder Agent 的以下核心路线保持不变：
+OpenSkydive 是通用 Claude 桌面 Agent，SkyFree 的以下核心路线保持不变：
 
 1. **DeepSeek 双模式**：非思考模型做 Worker/Guardian 快速判定，思考模型做执行后验收与影子验收；Guardian 默认 `thinking=False`、低超时、JSON 校验。
 2. **24fps 本地帧差分**：`runtime/diff.py` 的 dHash + 网格 MSE 只上传变化区域，不采用 OpenSkydive 的 H.264 视频流。
 3. **本地 FIM**：`<30ms/帧` 短码意图模型先过滤画面变化，减少云端调用。
 4. **多虚拟光标**：`runtime/cursor.py` 的区域认领、冲突检测、并行/串行调度与用户接管保持原设计；Guardian/ActionGate 只做动作级安全与时效约束。
 5. **动作码本**：4096 码本与 1–3 token 动作表示、Fitts + Bezier 运动解码保持原设计；Guardian 审查的是解码前后的 `ActionRequest`，不改变码本协议。
-6. **确定性策略优先**：OpenSkydive 以 Guardian 为主安全闸；Thunder Agent 仍以 `PolicyEngine` 规则、taint、确认令牌和审计哈希链为第一道闸，Guardian 只补语义判断，不能把 `DENY`/`CONFIRM_*` 降级。
+6. **确定性策略优先**：OpenSkydive 以 Guardian 为主安全闸；SkyFree 仍以 `PolicyEngine` 规则、taint、确认令牌和审计哈希链为第一道闸，Guardian 只补语义判断，不能把 `DENY`/`CONFIRM_*` 降级。
 
 ## 4. 风险与后续
 

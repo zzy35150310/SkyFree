@@ -290,7 +290,7 @@ def test_ax_verifier_pass_fail_and_textedit():
     assert res.passed is False
     assert "com.apple.calculator" in res.reason
 
-    text = "Thunder Agent 真实闭环验证"
+    text = "SkyFree 真实闭环验证"
     textedit_snap = {
         "bundle_id": "com.apple.TextEdit",
         "app_name": "TextEdit",
@@ -433,7 +433,7 @@ def test_cancel_stops_loop_and_emits_events(tmp_path, monkeypatch):
 
 
 def test_ax_selector_resolution_and_textedit_loop(tmp_path, monkeypatch):
-    text = "Thunder Agent 真实闭环验证"
+    text = "SkyFree 真实闭环验证"
     ax = {
         "pid": 456,
         "app_name": "文本编辑",

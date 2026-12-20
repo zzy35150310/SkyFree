@@ -1,4 +1,4 @@
-"""Policy engine and prompt-injection defense for Thunder Agent.
+"""Policy engine and prompt-injection defense for SkyFree.
 
 Public API for orchestrator integration::
 

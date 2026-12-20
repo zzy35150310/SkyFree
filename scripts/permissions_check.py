@@ -40,7 +40,7 @@ def _format_status(value: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="检查 Thunder Agent 的 macOS 权限状态")
+    parser = argparse.ArgumentParser(description="检查 SkyFree 的 macOS 权限状态")
     parser.add_argument("--bin", dest="binary", default=None, help="thunder-agentd 可执行文件路径")
     parser.add_argument("--timeout", type=float, default=5.0, help="RPC 超时秒数")
     parser.add_argument("--request", action="store_true", help="向系统发起权限申请提示")

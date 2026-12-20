@@ -1,4 +1,4 @@
-"""Task definitions and loader for the Thunder regression eval suite."""
+"""Task definitions and loader for the SkyFree regression eval suite."""
 from __future__ import annotations
 
 import json

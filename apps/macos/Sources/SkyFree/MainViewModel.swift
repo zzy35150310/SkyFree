@@ -537,8 +537,10 @@ final class MainViewModel: ObservableObject {
             roots.append(resource)
         }
         if let home = ProcessInfo.processInfo.environment["HOME"], !home.isEmpty {
+            roots.append(URL(fileURLWithPath: home).appendingPathComponent("Desktop/code/skyfree"))
+            roots.append(URL(fileURLWithPath: home).appendingPathComponent("Desktop/code/SkyFree"))
             roots.append(URL(fileURLWithPath: home).appendingPathComponent("Desktop/code/thunder-agent"))
-            roots.append(URL(fileURLWithPath: home).appendingPathComponent("thunder-agent"))
+            roots.append(URL(fileURLWithPath: home).appendingPathComponent("skyfree"))
         }
         roots.append(URL(fileURLWithPath: "/Applications"))
         for root in roots {

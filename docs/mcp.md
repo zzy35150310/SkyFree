@@ -5,7 +5,7 @@
 ## 启动
 
 ```bash
-cd /Users/zzy/code/thunder-agent
+cd /Users/zzy/code/skyfree
 uv run python scripts/mcp_server.py
 ```
 
@@ -36,11 +36,11 @@ uv run python scripts/mcp_server.py
 ```json
 {
   "servers": {
-    "thunder-agent": {
+    "skyfree": {
       "command": "uv",
-      "args": ["run", "python", "/Users/zzy/code/thunder-agent/scripts/mcp_server.py"],
+      "args": ["run", "python", "/Users/zzy/code/skyfree/scripts/mcp_server.py"],
       "env": {
-        "THUNDER_AGENTD_BIN": "/Users/zzy/code/thunder-agent/native/.build/debug/thunder-agentd"
+        "THUNDER_AGENTD_BIN": "/Users/zzy/code/skyfree/native/.build/debug/thunder-agentd"
       }
     }
   }
@@ -52,11 +52,11 @@ uv run python scripts/mcp_server.py
 ```json
 {
   "mcpServers": {
-    "thunder-agent": {
+    "skyfree": {
       "command": "uv",
-      "args": ["run", "python", "/Users/zzy/code/thunder-agent/scripts/mcp_server.py"],
+      "args": ["run", "python", "/Users/zzy/code/skyfree/scripts/mcp_server.py"],
       "env": {
-        "THUNDER_AGENTD_BIN": "/Users/zzy/code/thunder-agent/native/.build/debug/thunder-agentd"
+        "THUNDER_AGENTD_BIN": "/Users/zzy/code/skyfree/native/.build/debug/thunder-agentd"
       }
     }
   }

@@ -1,6 +1,6 @@
 # 回归评测套件（evals/）
 
-`evals/` 提供面向 Thunder Agent 的可重复回归评测：20 条 JSON 任务、确定性 mock 环境、断言器、运行器、统计与回放。默认 mock 后端不依赖 macOS 界面/网络，可在任意 CI runner 上运行；native 后端通过 `services/agent/orchestrator.py` 驱动真实环境。
+`evals/` 提供面向 SkyFree 的可重复回归评测：20 条 JSON 任务、确定性 mock 环境、断言器、运行器、统计与回放。默认 mock 后端不依赖 macOS 界面/网络，可在任意 CI runner 上运行；native 后端通过 `services/agent/orchestrator.py` 驱动真实环境。
 
 ## 目录结构
 

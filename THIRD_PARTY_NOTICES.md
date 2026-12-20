@@ -15,9 +15,9 @@
   - `openskydive/client/frames.py`
   - `openskydive/client/video.py`
 
-### What Thunder Agent borrows / adapts
+### What SkyFree borrows / adapts
 
-Thunder Agent does **not** copy OpenSkydive source code. The following design
+SkyFree does **not** copy OpenSkydive source code. The following design
 ideas were studied and independently re-implemented/adapted for our
 DeepSeek-based runtime:
 
@@ -30,14 +30,14 @@ DeepSeek-based runtime:
 2. **Prompt structure**: operator/guardian prompts that separate trusted user
    requests from untrusted screen/action content, require observation before
    action, treat screen text as data rather than instructions, and ask when
-   uncertain. Rewritten bilingually (Chinese/English) for Thunder Agent.
+   uncertain. Rewritten bilingually (Chinese/English) for SkyFree.
 3. **Actions bound to the observed frame**: actions carry the frame sequence
    they were based on; if the screen/ledger has moved on, the action is rejected
    as stale. Implemented as `ActionGate` / `BoundAction` in
    `services/agent/guardian.py`.
 4. **User input preempts in-flight actions**: user mouse/keyboard activity
    invalidates in-flight actions and bumps the epoch so stale commands cannot
-   execute. Mapped onto Thunder Agent's existing `EpochManager`.
+   execute. Mapped onto SkyFree's existing `EpochManager`.
 5. **Action expiry / TTL** so a command planned against an old observation cannot
    be executed later.
 

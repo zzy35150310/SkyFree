@@ -643,7 +643,7 @@ def load_summary(path: str | Path) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run Thunder regression eval tasks")
+    parser = argparse.ArgumentParser(description="Run SkyFree regression eval tasks")
     parser.add_argument("--backend", choices=["mock", "native"], default="mock")
     parser.add_argument("--repetitions", type=int, default=1)
     parser.add_argument("--retries", type=int, default=0)

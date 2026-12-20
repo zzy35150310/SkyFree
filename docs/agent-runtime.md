@@ -1,4 +1,4 @@
-# Thunder Agent Runtime
+# SkyFree Runtime
 
 Python sidecar for the desktop agent: local 24fps frame diff, changed-region
 crops, 4096-entry action codebook, Fitts/Bezier motion decoding, multi virtual

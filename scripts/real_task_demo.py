@@ -47,7 +47,7 @@ from services.agent.real_loop import (  # noqa: E402
 )
 
 DEFAULT_CALC_TASK = "打开计算器，计算 12*34 并验证结果为 408"
-DEFAULT_TEXT = "Thunder Agent 真实闭环验证"
+DEFAULT_TEXT = "SkyFree 真实闭环验证"
 REQUIRED_PERMISSIONS = ("screen_recording", "accessibility", "post_events")
 
 
@@ -196,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
             on_event=_print_event,
             overlay=overlay,
         )
-        print(f"=== Thunder Agent 真实闭环任务 ===")
+        print(f"=== SkyFree 真实闭环任务 ===")
         print(f"task: {task}")
         print(f"daemon: {binary_path}")
         print(f"planner: {type(planner).__name__}")

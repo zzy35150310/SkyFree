@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Thunder Agent 真实语音后端演示。
+"""SkyFree 真实语音后端演示。
 
 默认流程：
 1. 用本机 ``say``（优先 Tingting 中文语音）播报一句中文；
@@ -8,7 +8,7 @@
 
 用法：
     uv run python scripts/voice_demo.py
-    uv run python scripts/voice_demo.py --text "你好，我是雷霆助手。" --seconds 3
+    uv run python scripts/voice_demo.py --text "你好，我是SkyFree。" --seconds 3
     uv run python scripts/voice_demo.py --file /path/to/audio.wav
     uv run python scripts/voice_demo.py --no-tts --text-only "打开设置"
 """
@@ -111,8 +111,8 @@ async def _text_mode(transcript: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Thunder Agent 真实语音后端演示")
-    parser.add_argument("--text", default="你好，我是雷霆助手，正在使用本地语音合成播报。", help="TTS 播报文本")
+    parser = argparse.ArgumentParser(description="SkyFree 真实语音后端演示")
+    parser.add_argument("--text", default="你好，我是SkyFree，正在使用本地语音合成播报。", help="TTS 播报文本")
     parser.add_argument("--seconds", type=float, default=3.0, help="麦克风录音秒数")
     parser.add_argument("--locale", default="zh-CN", help="识别语言")
     parser.add_argument("--file", default=None, help="直接识别指定音频文件（WAV/AIFF 等）")

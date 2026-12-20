@@ -1,6 +1,6 @@
 # macOS 打包与发布指南
 
-本文档覆盖 Thunder Agent 菜单栏 App（`apps/macos/`）的权限、签名、Hardened Runtime、entitlements、公证与发布流程。
+本文档覆盖 SkyFree 菜单栏 App（`apps/macos/`）的权限、签名、Hardened Runtime、entitlements、公证与发布流程。
 
 ## 1. 应用形态
 
@@ -11,7 +11,7 @@
 
 ## 2. TCC 权限
 
-Thunder Agent 依赖以下系统隐私权限，均通过 `Info.plist` 用途描述 + 运行时请求/系统设置引导获取：
+SkyFree 依赖以下系统隐私权限，均通过 `Info.plist` 用途描述 + 运行时请求/系统设置引导获取：
 
 | 权限 | 用途 | Info.plist key | 系统设置链接 |
 |---|---|---|---|
@@ -88,9 +88,9 @@ bash scripts/notarize.sh dist/ThunderAgent-0.1.0.dmg
 方式 B：预先保存的 keychain profile：
 
 ```bash
-xcrun notarytool store-credentials "thunder-agent-notary" \
+xcrun notarytool store-credentials "skyfree-notary" \
   --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
-export NOTARYTOOL_KEYCHAIN_PROFILE="thunder-agent-notary"
+export NOTARYTOOL_KEYCHAIN_PROFILE="skyfree-notary"
 bash scripts/notarize.sh dist/ThunderAgent-0.1.0.dmg
 ```
 

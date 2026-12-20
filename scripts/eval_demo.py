@@ -52,7 +52,7 @@ def _print_table(summary: dict) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Thunder regression eval demo (mock backend)")
+    parser = argparse.ArgumentParser(description="SkyFree regression eval demo (mock backend)")
     parser.add_argument("--run-id", default="demo")
     parser.add_argument("--repetitions", type=int, default=1)
     parser.add_argument("--results-dir", default=str(ROOT / "evals" / "results"))

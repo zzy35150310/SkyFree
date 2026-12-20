@@ -63,7 +63,7 @@ def _call(srv, name, args=None, rid=1):
 
 def test_initialize_and_list(server):
     init = server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-    assert init["result"]["serverInfo"]["name"] == "thunder-agent"
+    assert init["result"]["serverInfo"]["name"] == "skyfree"
     assert "tools" in init["result"]["capabilities"]
     listed = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     names = {t["name"] for t in listed["result"]["tools"]}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Entry point: run the thunder-agent MCP stdio server.
+"""Entry point: run the skyfree MCP stdio server.
 
 Usage:
     uv run python scripts/mcp_server.py

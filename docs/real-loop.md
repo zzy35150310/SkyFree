@@ -53,14 +53,14 @@ flowchart LR
 uv run python scripts/real_task_demo.py --run-id calc-demo
 ```
 
-实测输出（本机 macOS，真实 daemon 路径 `/Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/thunder-agentd`）：
+实测输出（本机 macOS，真实 daemon 路径 `/Users/zzy/code/skyfree/native/.build/arm64-apple-macosx/debug/thunder-agentd`）：
 
 ```text
-=== Thunder Agent 真实闭环任务 ===
+=== SkyFree 真实闭环任务 ===
 task: 打开计算器，计算 12*34 并验证结果为 408
-daemon: /Users/zzy/code/thunder-agent/native/.build/arm64-apple-macosx/debug/thunder-agentd
+daemon: /Users/zzy/code/skyfree/native/.build/arm64-apple-macosx/debug/thunder-agentd
 planner: ScriptedPlanner
-log: /Users/zzy/code/thunder-agent/logs/real-task/calc-demo.jsonl
+log: /Users/zzy/code/skyfree/logs/real-task/calc-demo.jsonl
 [calc-demo e1] observe(pre) step=1 shot=.../logs/real-task/screenshots/calc-demo-step01-pre.png app=文本编辑 window=未命名2 elements=40 (1470.71ms)
 [calc-demo e1] plan actions=[{"type": "open_app", "bundle_id": "com.apple.calculator"}, {"type": "wait", "ms": 900}, {"type": "key", "key": "escape"}] done=False reason='scripted step 1/2' (0.14ms)
 [calc-demo e1] action {"type": "open_app", "bundle_id": "com.apple.calculator"} -> ok=True code=None (454.61ms)
@@ -105,7 +105,7 @@ uv run python scripts/real_task_demo.py --task textedit --run-id textedit-check2
 实测输出摘要：
 
 ```text
-[textedit-check2 e1] action {"type": "ax_set_value", "element_id": "e4", "text": "Thunder Agent 真实闭环验证", "selector": "@role=AXTextArea"} -> ok=True code=None (216.39ms)
+[textedit-check2 e1] action {"type": "ax_set_value", "element_id": "e4", "text": "SkyFree 真实闭环验证", "selector": "@role=AXTextArea"} -> ok=True code=None (216.39ms)
 [textedit-check2 e1] observe(post) step=2 ... app=文本编辑 window=未命名2 elements=40 (1570.94ms)
 [textedit-check2 e1] verify PASS=True reason='AX 状态符合预期' (8.11ms)
 [textedit-check2 e1] run_done status=done steps=2 actions=6 passed=True (13324.61ms)

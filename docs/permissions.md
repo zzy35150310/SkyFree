@@ -1,6 +1,6 @@
 # macOS 权限与执行器说明
 
-本文档说明 Thunder Agent 真实 macOS 执行器（`services/agent/adapters/macos_exec.py` + `thunder-agentd`）所需的 TCC 权限、检查与重置方式、固定签名策略以及安全输入模式限制。
+本文档说明 SkyFree 真实 macOS 执行器（`services/agent/adapters/macos_exec.py` + `thunder-agentd`）所需的 TCC 权限、检查与重置方式、固定签名策略以及安全输入模式限制。
 
 > 设计参考：OpenSkydive（MIT License，`openskydive/client/executor.py` 与 `desktop/macos.py`）中的 epoch 取消、合成事件标记与 macOS 权限处理思路；本仓库为独立实现，声明保留在 `services/agent/adapters/macos_exec.py` 文件头。
 
@@ -108,7 +108,7 @@ TCC 授权绑定 **Bundle Identifier + 代码签名要求（designated requireme
 
 ```bash
 export CODESIGN_IDENTITY="Developer ID Application: Example Corp (ABCDE12345)"
-# 本地开发可用固定自签名证书名，例如 "Thunder Agent Dev"
+# 本地开发可用固定自签名证书名，例如 "SkyFree Dev"
 codesign --force --sign "$CODESIGN_IDENTITY" \
   --identifier com.thunderagent.daemon \
   native/.build/debug/thunder-agentd
@@ -144,7 +144,7 @@ macOS 的 **Secure Keyboard Entry / 安全输入模式**（密码输入框、锁
 
 ```text
 $ uv run python scripts/permissions_check.py
-thunder-agentd: /Users/zzy/code/thunder-agent/native/.build/debug/thunder-agentd
+thunder-agentd: /Users/zzy/code/skyfree/native/.build/debug/thunder-agentd
 macOS 权限状态：
   ✓ 屏幕录制 (screen_recording): granted (已授权)
   ✗ 辅助功能 (accessibility): denied (未授权)

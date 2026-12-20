@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Thunder Agent default policy rules. File is self-protected; edits require trusted user action.",
+  "description": "SkyFree default policy rules. File is self-protected; edits require trusted user action.",
   "rules": [
     {
       "id": "policy.self_protect.action",
@@ -24,6 +24,8 @@
           "**/policy/rules*.json",
           "**/policy/rules*.yaml",
           "**/policy/rules*.yml",
+          "~/.skyfree/policy/**",
+          "**/skyfree/policy/**",
           "~/.thunder-agent/policy/**",
           "**/thunder-agent/policy/**"
         ]

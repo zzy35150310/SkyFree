@@ -49,7 +49,7 @@ pipeline = build_real_pipeline(on_command, asr=my_asr, tts=my_tts)
 
 - 默认使用 `AppleSpeechASR` + `AVSpeechTTS`；
 - `fallback_to_fake=True`（默认）时，辅助程序未构建或 `say` 不可用会退化到 `FakeASR`/`FakeTTS`，保证文本/PTT 流程仍可运行；
-- PTT（`push_to_talk_*`）、唤醒词（`雷霆`/`小雷`）、VAD 端点、打断（`停`/`暂停`/语音 barge-in）行为保持不变。
+- PTT（`push_to_talk_*`）、唤醒词（`SkyFree`/`小飞`）、VAD 端点、打断（`停`/`暂停`/语音 barge-in）行为保持不变。
 
 ## 2. 权限（macOS TCC）
 
@@ -99,7 +99,7 @@ THUNDER_VOICE_REAL=1 uv run pytest services/agent/tests/test_voice_real.py -k re
 
 - **系统绑定**：仅 macOS；依赖系统 `say` 与 Speech framework。macOS 26 上 Speech 框架部分语言/设备可能仍走在线识别（`supportsOnDeviceRecognition` 为 false 时），可在 `Voice.swift` 中强制 `requiresOnDeviceRecognition = true` 以禁用联网。
 - **权限归属**：命令行 `thunder-voice` 的 TCC 权限归属于父终端；打包成 `.app` 后需为应用单独授权。`Info.plist` 已内嵌 usage description，但直接在终端运行时仍由终端 App 的 plist 决定。
-- **热词/领域词**：系统 Speech 不支持自定义热词；识别命令词（如“雷霆”）准确率有限，后续可切换 sherpa-onnx/SenseVoice（接口已预留）。
+- **热词/领域词**：系统 Speech 不支持自定义热词；识别命令词（如“SkyFree”）准确率有限，后续可切换 sherpa-onnx/SenseVoice（接口已预留）。
 - **`say` 音色**：Tingting 音色机械感较强；`say` 播报延迟为阻塞式逐句，不支持音频帧级流式回调。需要更低延迟/自然音色可接入 Kokoro/CosyVoice。
 - **回声与全双工**：当前 barge-in 依赖 VAD 能量阈值，外放 TTS 可能自激；生产环境建议耳机或启用半双工（`barge_in=False` / 播放时静音麦克风）或接入 AEC。
 - **`say -o` 输出格式**：`synthesize_to_file` 固定 16kHz LEI16 WAVE；`stream(output_path=...)` 默认 22050Hz，仅用于调试。

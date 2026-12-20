@@ -1,4 +1,4 @@
-# Thunder Agent 安全设计（策略引擎与提示注入防御）
+# SkyFree 安全设计（策略引擎与提示注入防御）
 
 本文档描述 `services/agent/policy/` 的信任域、规则矩阵、确认流程、防提示注入机制、PIPL 合规措施与审计日志格式。策略引擎是 Worker 提议动作与原生执行器之间的强制检查点：**Worker 只能提议动作，不能直接执行**。
 
@@ -90,7 +90,7 @@ decision = engine.evaluate(ActionRequest(
 |---|---|---|---|---|
 | `taint.sink`（代码内置） | 9500 | DENY | `tainted=true` 且动作属于 `type/clipboard.write/url.open/shell.run/file.write` | 不可信内容禁止进入输出 sink |
 | `policy.self_protect.action` | 9000 | DENY | `action_type=policy.modify` | 策略自保护 |
-| `policy.self_protect.path` | 8900 | DENY | 写/删/终端触碰 `services/agent/policy/**`、`rules*.json`、`~/.thunder-agent/policy/**` | 策略文件自保护 |
+| `policy.self_protect.path` | 8900 | DENY | 写/删/终端触碰 `services/agent/policy/**`、`rules*.json`、`~/.skyfree/policy/**` | 策略文件自保护 |
 | `policy.self_protect.shell` | 8850 | DENY | 终端重定向/`tee`/`sed -i`/`mv`/`cp`/`rm` 改写策略文件 | 防止绕过 |
 | `sensitive.ssh` | 8500 | DENY | 访问 `~/.ssh/**`（读/写/删/复制/外发/剪贴板/URL） | SSH 凭据防外泄 |
 | `sensitive.aws` | 8500 | DENY | 访问 `~/.aws/**` | AWS 凭据防外泄 |

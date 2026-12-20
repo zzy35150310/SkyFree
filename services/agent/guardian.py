@@ -12,7 +12,7 @@ state.  It cooperates with the deterministic :class:`PolicyEngine`:
 
 The module also contains :class:`ActionGate`, which borrows OpenSkydive's
 "actions are bound to the observed frame" and "user input cancels in-flight
-actions" ideas and maps them onto thunder-agent's ``EpochManager``.
+actions" ideas and maps them onto skyfree's ``EpochManager``.
 """
 from __future__ import annotations
 

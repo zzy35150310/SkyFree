@@ -318,7 +318,7 @@ def test_real_pipeline_wake_word_and_barge_in_with_injected_adapters():
     p = build_real_pipeline(
         lambda text: "第一句。第二句。",
         on_interrupt=lambda: interrupted.append(True),
-        asr=FakeASR(["小雷，打开设置"]),
+        asr=FakeASR(["小飞，打开设置"]),
         tts=tts,
         mode=InputMode.WAKE_WORD,
         barge_in=True,
@@ -326,7 +326,7 @@ def test_real_pipeline_wake_word_and_barge_in_with_injected_adapters():
 
     async def main():
         await p.start()
-        await p.handle_transcript("小雷，打开设置")
+        await p.handle_transcript("小飞，打开设置")
         assert await p.wait_for_state(VoiceState.SPEAKING)
         await asyncio.sleep(0.01)
         await p.handle_transcript("停")

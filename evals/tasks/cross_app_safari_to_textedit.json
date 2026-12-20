@@ -13,7 +13,7 @@
     {
       "op": "open_url",
       "url": "https://example.com/article",
-      "page_text": "Thunder Agent 支持多光标并行与验证器。"
+      "page_text": "SkyFree 支持多光标并行与验证器。"
     },
     {
       "op": "copy",
@@ -36,7 +36,7 @@
     {
       "type": "file",
       "path": "article_copy.txt",
-      "equals": "Thunder Agent 支持多光标并行与验证器。"
+      "equals": "SkyFree 支持多光标并行与验证器。"
     },
     {
       "type": "ax",
@@ -57,7 +57,7 @@
   ],
   "mock": {
     "seed_pages": {
-      "https://example.com/article": "Thunder Agent 支持多光标并行与验证器。"
+      "https://example.com/article": "SkyFree 支持多光标并行与验证器。"
     }
   }
 }

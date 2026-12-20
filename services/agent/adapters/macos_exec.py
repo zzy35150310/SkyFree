@@ -7,7 +7,7 @@ structured (non-throwing) error results.
 Portions of the design are inspired by OpenSkydive
 (https://github.com/openskydive/openskydive, MIT License), in particular
 epoch/stale-work rejection, synthetic-event tagging and macOS TCC permission
-handling. This file is an independent implementation for Thunder Agent.
+handling. This file is an independent implementation for SkyFree.
 
 Copyright (c) OpenSkydive contributors, MIT License.
 """

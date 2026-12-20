@@ -19,12 +19,12 @@ from services.agent.overlay import OverlayClient, OverlayError  # noqa: E402
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Thunder Agent screen overlay demo")
+    parser = argparse.ArgumentParser(description="SkyFree screen overlay demo")
     parser.add_argument("--duration-ms", type=int, default=3000)
     parser.add_argument("--binary", default=None)
     args = parser.parse_args(argv)
 
-    print("=== Thunder Agent overlay demo (thunder-agentd overlay) ===")
+    print("=== SkyFree overlay demo (thunder-agentd overlay) ===")
     try:
         client = OverlayClient(binary=args.binary)
     except OverlayError as exc:

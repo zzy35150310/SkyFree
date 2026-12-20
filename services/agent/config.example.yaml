@@ -1,4 +1,4 @@
-# Thunder Agent sidecar configuration (copy to config.yaml)
+# SkyFree sidecar configuration (copy to config.yaml)
 # Switch backends by changing `active_provider`; keys can come from env vars.
 active_provider: deepseek
 

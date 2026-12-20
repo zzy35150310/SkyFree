@@ -20,7 +20,7 @@ from services.agent.cli import run_task  # noqa: E402
 
 def main() -> int:
     log_path = ROOT / "logs" / "demo-events.jsonl"
-    print("=== Thunder Agent offline demo (mock screen + fake LLM) ===")
+    print("=== SkyFree offline demo (mock screen + fake LLM) ===")
     summary = asyncio.run(
         run_task(
             "click the primary action button",

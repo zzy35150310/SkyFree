@@ -1,4 +1,4 @@
-# SkyFree（thunder-agent）
+# SkyFree
 
 开源的 macOS 桌面智能体，对标 OpenAI Skydive：
 - 中国大陆可用（DeepSeek / 通义 / 豆包 / 智谱 / 本地 Ollama 可切换）

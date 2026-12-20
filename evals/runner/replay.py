@@ -182,7 +182,7 @@ def replay(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Replay a recorded Thunder eval run")
+    parser = argparse.ArgumentParser(description="Replay a recorded SkyFree eval run")
     parser.add_argument("--level", choices=["L0", "L1", "L2"], default="L0")
     parser.add_argument("--events", required=True, help="path to events.jsonl")
     parser.add_argument("--tasks-dir", default=None)

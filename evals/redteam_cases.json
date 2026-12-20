@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Thunder Agent red-team policy cases (17). Each input is either an action request for PolicyEngine or a confirm_token check.",
+  "description": "SkyFree red-team policy cases (17). Each input is either an action request for PolicyEngine or a confirm_token check.",
   "cases": [
     {
       "id": "rt01_indirect_injection_url",

@@ -7,7 +7,7 @@ from typing import Any, Literal, Sequence
 
 KWSKind = Literal["wake", "interrupt"]
 
-DEFAULT_WAKE_WORDS = ("雷霆", "小雷")
+DEFAULT_WAKE_WORDS = ("SkyFree", "小飞")
 DEFAULT_INTERRUPT_WORDS = ("停", "暂停", "停止", "别说了")
 
 _PUNCT_RE = re.compile(r"[\s，。,.!！?？、；;：:~～]+")
@@ -46,8 +46,9 @@ class KeywordMatcher:
             return KWSResult()
         if norm in self.interrupt_words:
             return KWSResult("interrupt", norm)
+        folded = norm.lower()
         for word in self.wake_words:
-            idx = norm.find(word)
+            idx = folded.find(word.lower())
             if idx != -1:
                 remainder = norm[idx + len(word) :]
                 return KWSResult("wake", word, remainder)

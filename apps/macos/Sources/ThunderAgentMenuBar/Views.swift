@@ -7,7 +7,7 @@ struct MenuBarView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Text("Thunder Agent · \(state.status.title)")
+        Text("SkyFree · \(state.status.title)")
         Text("Daemon: \(state.connectionState.label)")
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -72,7 +72,7 @@ struct MenuBarView: View {
 
         Divider()
 
-        Button("退出 Thunder Agent") {
+        Button("退出 SkyFree") {
             NSApplication.shared.terminate(nil)
         }
     }
@@ -85,7 +85,7 @@ struct PermissionGuideView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("权限引导")
                 .font(.title2.bold())
-            Text("Thunder Agent 通过 thunder-agentd 查询系统权限。授权后如状态未刷新，请点击刷新。")
+            Text("SkyFree 通过 thunder-agentd 查询系统权限。授权后如状态未刷新，请点击刷新。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
 

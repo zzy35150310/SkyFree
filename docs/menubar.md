@@ -1,6 +1,6 @@
-# Thunder Agent 菜单栏 App
+# SkyFree 菜单栏 App
 
-`apps/macos` 是 Thunder Agent 的 macOS 菜单栏客户端（SwiftUI + SwiftPM），通过 stdin/stdout JSONL 与 `native` 中的 `thunder-agentd` 通信。
+`apps/macos` 是 SkyFree 的 macOS 菜单栏客户端（SwiftUI + SwiftPM），通过 stdin/stdout JSONL 与 `native` 中的 `thunder-agentd` 通信。
 
 ## 构建与运行
 

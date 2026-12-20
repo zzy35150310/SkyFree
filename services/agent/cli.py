@@ -640,7 +640,7 @@ async def run_task(
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="python -m services.agent.cli",
-        description="Thunder Agent end-to-end CLI demo",
+        description="SkyFree end-to-end CLI demo",
     )
     sub = p.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="run one desktop task end-to-end")

@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SERVER_NAME = "thunder-agent"
+SERVER_NAME = "skyfree"
 SERVER_VERSION = "0.1.0"
 PROTOCOL_VERSION = "2024-11-05"
 

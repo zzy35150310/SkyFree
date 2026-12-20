@@ -112,7 +112,7 @@ def test_energy_vad_ignores_short_noise():
 
 def test_pipeline_vad_end_to_end():
     async def main():
-        asr = FakeASR(["雷霆，打开设置"])
+        asr = FakeASR(["SkyFree，打开设置"])
         tts = FakeTTS()
         seen = []
 
@@ -230,9 +230,9 @@ def test_sentence_chunker_streaming():
 # ---------------------------------------------------------------- wake words
 def test_keyword_matcher_wake_and_interrupt():
     m = KeywordMatcher()
-    r = m.match("小雷，打开设置")
-    assert r.kind == "wake" and r.keyword == "小雷" and r.remainder == "打开设置"
-    r = m.match("雷霆 暂停")
+    r = m.match("小飞，打开设置")
+    assert r.kind == "wake" and r.keyword == "小飞" and r.remainder == "打开设置"
+    r = m.match("SkyFree 暂停")
     assert r.kind == "wake" and r.remainder == "暂停"
     assert m.match("暂停").kind == "interrupt"
     assert m.match("停").kind == "interrupt"
@@ -253,11 +253,11 @@ def test_pipeline_requires_wake_word_in_wake_mode():
         assert seen == []
         assert p.state is VoiceState.LISTENING
 
-        await p.handle_transcript("小雷，打开设置")
+        await p.handle_transcript("小飞，打开设置")
         assert await wait_done(p)
         assert seen == ["打开设置"]
 
-        await p.handle_transcript("雷霆")
+        await p.handle_transcript("SkyFree")
         assert seen == ["打开设置"]  # wake only, no command yet
         assert p.state is VoiceState.LISTENING
 

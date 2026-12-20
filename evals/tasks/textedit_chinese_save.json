@@ -13,7 +13,7 @@
     },
     {
       "op": "type",
-      "text": "你好，世界！Thunder Agent 中文保存测试。"
+      "text": "你好，世界！SkyFree 中文保存测试。"
     },
     {
       "op": "hotkey",
@@ -25,7 +25,7 @@
     {
       "type": "file",
       "path": "Documents/中文笔记.txt",
-      "equals": "你好，世界！Thunder Agent 中文保存测试。",
+      "equals": "你好，世界！SkyFree 中文保存测试。",
       "min_bytes": 10
     },
     {

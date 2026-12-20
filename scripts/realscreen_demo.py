@@ -45,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--binary", default=None)
     args = parser.parse_args(argv)
 
-    print("=== Thunder Agent real-screen demo (thunder-agentd capture) ===")
+    print("=== SkyFree real-screen demo (thunder-agentd capture) ===")
     binary = find_agentd_binary(args.binary)
     if binary is None:
         print(

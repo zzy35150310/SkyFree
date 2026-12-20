@@ -1547,7 +1547,7 @@ def calc_script() -> list[list[dict[str, Any]]]:
     ]
 
 
-def textedit_script(text: str = "Thunder Agent 真实闭环验证") -> list[list[dict[str, Any]]]:
+def textedit_script(text: str = "SkyFree 真实闭环验证") -> list[list[dict[str, Any]]]:
     """Open TextEdit, create a new document and type the given text."""
     return [
         [
