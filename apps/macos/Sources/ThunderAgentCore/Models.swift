@@ -143,7 +143,7 @@ public struct PermissionSnapshot: Equatable, Sendable {
     }
 
     /// Permissions required for real desktop control (click/key/type).
-    public static var requiredForControl: [PermissionKind] { [.accessibility, .postEvents, .screenRecording] }
+    public static var requiredForControl: [PermissionKind] { [.accessibility] }
 
     public var missingForControl: [PermissionKind] {
         Self.requiredForControl.filter { self[$0] != .granted }

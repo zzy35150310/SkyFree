@@ -108,48 +108,14 @@ final class MainViewModel: ObservableObject {
         if case .running = state {
             refreshPermissions()
             showIdleCursor()
-            ensurePermissions()
         }
     }
 
     private func ensurePermissions() {
-        guard !permissionPrompted else { return }
-        permissionPrompted = true
-        // Ask the daemon (not this UI process) for permission status: the daemon
-        // is the one that captures the screen and sends input events, so its
-        // TCC identity is what must be granted in System Settings.
-        Task { [weak self] in
-            // request: true makes macOS register SkyFree in the TCC lists (one prompt per launch).
-            let snapshot = try? await self?.client.fetchPermissions(request: true)
-            await MainActor.run {
-                guard let self else { return }
-                if let snapshot {
-                    var next: [PermissionKind: PermissionStatus] = [:]
-                    for kind in PermissionKind.allCases { next[kind] = snapshot[kind] }
-                    self.permissionStatuses = next
-                }
-            }
-            let screen = snapshot?[.screenRecording]
-            let ax = snapshot?[.accessibility]
-            if screen != .granted {
-                let label = snapshot == nil ? "守护进程" : "thunder-agentd"
-                await MainActor.run {
-                    self?.append(.notice, L10n.t(
-                        "还差「屏幕录制」权限：系统设置 → 隐私与安全性 → 录屏与系统录音，勾选 \(label)（或 SkyFree）后重新打开应用。",
-                        "Screen Recording permission is missing: enable \(label) in System Settings → Privacy & Security → Screen Recording, then reopen the app."
-                    ))
-                }
-            }
-            if ax != .granted {
-                let label = snapshot == nil ? "守护进程" : "thunder-agentd"
-                await MainActor.run {
-                    self?.append(.notice, L10n.t(
-                        "还差「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能，勾选 \(label)（或 SkyFree）后重新打开应用。",
-                        "Accessibility permission is missing: enable \(label) in System Settings → Privacy & Security → Accessibility."
-                    ))
-                }
-            }
-        }
+        // Permissions are requested lazily, one at a time, only when a feature
+        // actually needs them: Accessibility on the first desktop task,
+        // Microphone when holding Space, Screen Recording only for vision.
+        refreshPermissions()
     }
 
     func refreshPermissions() {
@@ -168,12 +134,13 @@ final class MainViewModel: ObservableObject {
     }
 
     func requestPermission(_ kind: PermissionKind) {
-        Task {
-            _ = try? await client.fetchPermissions(request: true)
-            refreshPermissions()
-        }
+        // Only trigger the single permission the user asked for; never prompt for all.
         PermissionService.request(kind) { [weak self] in
-            Task { @MainActor in self?.refreshPermissions() }
+            Task { @MainActor in
+                self?.refreshPermissions()
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                self?.refreshPermissions()
+            }
         }
     }
 
@@ -301,6 +268,21 @@ final class MainViewModel: ObservableObject {
     }
 
     private func runTask(_ text: String) {
+        // Only Accessibility is strictly required for desktop tasks; ask for it
+        // lazily here instead of prompting for every permission on launch.
+        if permissionStatuses[.accessibility] != .granted {
+            PermissionService.request(.accessibility) { [weak self] in
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                    self?.refreshPermissions()
+                }
+            }
+            append(.notice, L10n.t(
+                "首次使用只需开启一个「辅助功能」权限：在弹出的窗口里打开系统设置 → 隐私与安全性 → 辅助功能，勾选 SkyFree，然后重新发送这条任务即可。其他权限都不需要。",
+                "Only Accessibility is needed: enable SkyFree in System Settings → Privacy & Security → Accessibility, then send this task again. No other permissions are required."
+            ))
+            return
+        }
         let lower = text.lowercased()
         if lower.contains("发送") || lower.contains("邮件") || lower.contains("send") {
             presentConfirm(ConfirmRequest(

@@ -159,11 +159,8 @@ struct MainView: View {
     }
 
     private var permissionColor: Color {
-        let values = Array(vm.permissionStatuses.values)
-        if values.isEmpty { return .gray }
-        if values.allSatisfy({ $0 == .granted }) { return .green }
-        if values.contains(.denied) { return .orange }
-        return .yellow
+        guard let accessibility = vm.permissionStatuses[.accessibility] else { return .gray }
+        return accessibility == .granted ? .green : .orange
     }
 
     // MARK: - Transcript
@@ -594,18 +591,18 @@ private struct PermissionsPopover: View {
 
     static func localizedDetail(_ kind: PermissionKind) -> String {
         switch kind {
-        case .accessibility: return L10n.t("读取界面元素", "Read UI elements")
-        case .screenRecording: return L10n.t("捕获屏幕帧并执行本地差分", "Capture frames for local diff")
-        case .postEvents: return L10n.t("发送真实的点击与键盘输入", "Send real clicks and key events")
-        case .inputMonitoring: return L10n.t("检测用户接管与全局热键（可选）", "Detect takeover and hotkeys (optional)")
-        case .microphone: return L10n.t("语音指令输入（可选）", "Voice input (optional)")
+        case .accessibility: return L10n.t("必需 · 读取界面元素并操作应用", "Required · read UI elements and control apps")
+        case .screenRecording: return L10n.t("可选 · 仅看图任务需要，不开也能用界面元素模式", "Optional · only for vision tasks; AX mode works without it")
+        case .postEvents: return L10n.t("可选 · 发送点击与键盘输入", "Optional · send clicks and key events")
+        case .inputMonitoring: return L10n.t("可选 · 检测用户接管与全局热键", "Optional · detect takeover and global hotkeys")
+        case .microphone: return L10n.t("可选 · 只在长按空格说话时申请", "Optional · only requested when holding Space to talk")
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(L10n.t("系统权限", "System Permissions"))
+                Text(L10n.t("系统权限（只需「辅助功能」）", "System Permissions (Accessibility only)"))
                     .font(.headline)
                 Spacer()
                 Button(L10n.t("刷新", "Refresh")) { vm.refreshPermissions() }
@@ -614,8 +611,9 @@ private struct PermissionsPopover: View {
             ForEach(PermissionKind.allCases) { kind in
                 HStack(spacing: 10) {
                     let status = vm.permissionStatuses[kind] ?? .unknown
-                    Image(systemName: status == .granted ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                        .foregroundStyle(status == .granted ? .green : .orange)
+                    let required = kind == .accessibility
+                    Image(systemName: status == .granted ? "checkmark.circle.fill" : (required ? "exclamationmark.circle.fill" : "minus.circle"))
+                        .foregroundStyle(status == .granted ? .green : (required ? .orange : .secondary))
                     VStack(alignment: .leading, spacing: 1) {
                         Text(Self.localizedTitle(kind)).font(.callout.weight(.medium))
                         Text(Self.localizedDetail(kind)).font(.caption).foregroundStyle(.secondary)
@@ -631,7 +629,7 @@ private struct PermissionsPopover: View {
             }
         }
         .padding(16)
-        .frame(width: 420)
+        .frame(width: 460)
     }
 }
 

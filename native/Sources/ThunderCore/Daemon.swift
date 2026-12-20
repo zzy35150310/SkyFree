@@ -26,7 +26,8 @@ public final class Daemon: @unchecked Sendable {
         hotkeys.onEvent = { [weak self] name, data in
             self?.emit(event: name, data: data)
         }
-        hotkeys.start()
+        // Event tap + global hotkeys are opt-in: only start when a hotkey is registered,
+        // so the app does not ask for Input Monitoring on launch.
 
         let initial = Permissions.snapshot(request: false)
         lastPermissions = initial
@@ -442,6 +443,7 @@ public final class Daemon: @unchecked Sendable {
             var failure: Error?
             DispatchQueue.main.sync {
                 do {
+                    hotkeys.start()
                     info = try hotkeys.register(id: hotkeyID, accelerator: accelerator)
                 } catch {
                     failure = error
@@ -526,9 +528,6 @@ public final class Daemon: @unchecked Sendable {
 
     private func pollPermissions() {
         let snapshot = Permissions.snapshot(request: false)
-        if snapshot.accessibility == .granted && !hotkeys.eventTapActive {
-            hotkeys.reinstallEventTap()
-        }
         updatePermissions(snapshot, emit: true)
     }
 
