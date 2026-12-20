@@ -1,6 +1,6 @@
-# thunder-agent（雷霆桌面智能体）
+# SkyFree（thunder-agent）
 
-私有、闭源的 macOS 桌面操控 Agent。对标 OpenAI Skydive，但：
+开源的 macOS 桌面智能体，对标 OpenAI Skydive：
 - 中国大陆可用（DeepSeek / 通义 / 豆包 / 智谱 / 本地 Ollama 可切换）
 - 低成本：本地 24fps 帧差分 + 本地帧意图模型（FIM）+ 极低 token 动作码本
 - 多虚拟光标并行 + 子智能体 Worker 池（非思考）+ DeepSeek 思考验收
