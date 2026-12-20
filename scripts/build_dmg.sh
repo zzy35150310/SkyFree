@@ -36,8 +36,11 @@ chmod +x "$APP_DIR/Contents/MacOS/$EXECUTABLE"
 echo "[build_dmg] 构建并打包原生守护进程..."
 swift build --package-path "$ROOT/native" -c release --product thunder-agentd
 NATIVE_BIN="$(swift build --package-path "$ROOT/native" -c release --product thunder-agentd --show-bin-path)/thunder-agentd"
-cp "$NATIVE_BIN" "$APP_DIR/Contents/Resources/thunder-agentd"
-chmod +x "$APP_DIR/Contents/Resources/thunder-agentd"
+# Bundle the daemon as a symlink to the main SkyFree executable (multi-call
+# binary) so it shares the app's TCC identity; a separate copy would need its
+# own Screen Recording + Accessibility grants in System Settings.
+rm -f "$APP_DIR/Contents/Resources/thunder-agentd"
+ln -s ../MacOS/$EXECUTABLE "$APP_DIR/Contents/Resources/thunder-agentd"
 if [ -f "$(swift build --package-path "$ROOT/native" -c release --show-bin-path)/thunder-voice" ]; then
     cp "$(swift build --package-path "$ROOT/native" -c release --show-bin-path)/thunder-voice" "$APP_DIR/Contents/Resources/thunder-voice"
     chmod +x "$APP_DIR/Contents/Resources/thunder-voice"

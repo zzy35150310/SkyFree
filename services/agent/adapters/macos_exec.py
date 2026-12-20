@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import shlex
 import shutil
 import subprocess
 import threading
@@ -111,9 +112,10 @@ def resolve_daemon_binary(binary: str | Path | None = None) -> Path:
             "daemon_unavailable", f"thunder-agentd binary not found: {path}"
         )
     candidates: list[str | Path] = []
-    env = os.environ.get("THUNDER_AGENTD")
-    if env:
-        candidates.append(env)
+    for env_key in ("THUNDER_AGENTD_BIN", "THUNDER_AGENTD"):
+        env = os.environ.get(env_key)
+        if env:
+            candidates.append(env)
     which = shutil.which(DEFAULT_BINARY)
     if which:
         candidates.append(which)
@@ -153,8 +155,11 @@ class MacOSDaemonClient:
 
     def _start(self) -> None:
         try:
+            args_extra = shlex.split(os.environ.get("THUNDER_AGENTD_ARGS", ""))
+            if not args_extra and Path(self.binary).name == "SkyFree":
+                args_extra = ["--daemon"]
             self._proc = subprocess.Popen(
-                [self.binary],
+                [self.binary, *args_extra],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,

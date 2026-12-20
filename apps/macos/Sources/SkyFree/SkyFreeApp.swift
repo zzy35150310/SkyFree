@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import ThunderAgentCore
+import ThunderCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -18,6 +19,22 @@ struct SkyFreeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var vm = MainViewModel()
     @State private var languageVersion = 0
+
+    init() {
+        // Multi-call binary: when launched through the bundled
+        // Contents/Resources/thunder-agentd symlink (or with --daemon), this same
+        // signed executable runs the JSONL daemon. Sharing the app's executable
+        // identity means the Screen Recording / Accessibility grants the user
+        // gives to SkyFree also cover the daemon.
+        let argv0 = (CommandLine.arguments.first ?? "") as NSString
+        let name = argv0.lastPathComponent.lowercased()
+        if name.contains("thunder-agentd") || CommandLine.arguments.contains("--daemon") {
+            let daemon = ThunderCore.Daemon()
+            daemon.start()
+            RunLoop.main.run()
+            exit(0)
+        }
+    }
 
     var body: some Scene {
         WindowGroup("SkyFree") {

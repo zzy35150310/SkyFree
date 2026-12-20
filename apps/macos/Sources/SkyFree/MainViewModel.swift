@@ -73,8 +73,13 @@ final class MainViewModel: ObservableObject {
     private var cursorPos: (Double, Double) = (640, 400)
 
     init() {
+        // Launch the daemon from this same app executable (--daemon mode) so the
+        // daemon shares SkyFree's TCC identity for Screen Recording / Accessibility.
         let binaryURL = DaemonBinaryLocator.resolve()
-        client = DaemonClient(configuration: DaemonClientConfiguration(binaryURL: binaryURL))
+        let isAppBundle = Bundle.main.bundleURL.pathExtension == "app"
+        let daemonURL = isAppBundle ? (Bundle.main.executableURL ?? binaryURL) : binaryURL
+        let daemonArgs = isAppBundle ? ["--daemon"] : []
+        client = DaemonClient(configuration: DaemonClientConfiguration(binaryURL: daemonURL, arguments: daemonArgs))
         client.onConnectionState = { [weak self] state in
             Task { @MainActor in self?.handleConnection(state) }
         }
@@ -109,22 +114,41 @@ final class MainViewModel: ObservableObject {
     private func ensurePermissions() {
         guard !permissionPrompted else { return }
         permissionPrompted = true
-        let screen = PermissionService.status(for: .screenRecording)
-        let ax = PermissionService.status(for: .accessibility)
-        if screen != .granted {
-            append(.notice, L10n.t(
-                "还差「屏幕录制」权限：系统设置 → 隐私与安全性 → 屏幕录制，勾选 SkyFree 后重新打开应用。",
-                "Screen Recording permission is missing: enable SkyFree in System Settings → Privacy & Security → Screen Recording, then reopen the app."
-            ))
-            PermissionService.request(.screenRecording) {}
-            PermissionService.openSettings(for: .screenRecording)
-        }
-        if ax != .granted {
-            append(.notice, L10n.t(
-                "还差「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能，勾选 SkyFree（用于模拟点击和输入）。",
-                "Accessibility permission is missing: enable SkyFree in System Settings → Privacy & Security → Accessibility."
-            ))
-            PermissionService.request(.accessibility) {}
+        // Ask the daemon (not this UI process) for permission status: the daemon
+        // is the one that captures the screen and sends input events, so its
+        // TCC identity is what must be granted in System Settings.
+        Task { [weak self] in
+            let snapshot = try? await self?.client.fetchPermissions(request: true)
+            await MainActor.run {
+                guard let self else { return }
+                if let snapshot {
+                    var next: [PermissionKind: PermissionStatus] = [:]
+                    for kind in PermissionKind.allCases { next[kind] = snapshot[kind] }
+                    self.permissionStatuses = next
+                }
+            }
+            let screen = snapshot?[.screenRecording]
+            let ax = snapshot?[.accessibility]
+            if screen != .granted {
+                let label = snapshot == nil ? "守护进程" : "thunder-agentd"
+                await MainActor.run {
+                    self?.append(.notice, L10n.t(
+                        "还差「屏幕录制」权限：系统设置 → 隐私与安全性 → 录屏与系统录音，勾选 \(label)（或 SkyFree）后重新打开应用。",
+                        "Screen Recording permission is missing: enable \(label) in System Settings → Privacy & Security → Screen Recording, then reopen the app."
+                    ))
+                }
+                PermissionService.openSettings(for: .screenRecording)
+            }
+            if ax != .granted {
+                let label = snapshot == nil ? "守护进程" : "thunder-agentd"
+                await MainActor.run {
+                    self?.append(.notice, L10n.t(
+                        "还差「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能，勾选 \(label)（或 SkyFree）后重新打开应用。",
+                        "Accessibility permission is missing: enable \(label) in System Settings → Privacy & Security → Accessibility."
+                    ))
+                }
+                PermissionService.openSettings(for: .accessibility)
+            }
         }
     }
 
@@ -414,7 +438,10 @@ final class MainViewModel: ObservableObject {
         proc.currentDirectoryURL = root
         var env = ProcessInfo.processInfo.environment
         env["DEEPSEEK_API_KEY"] = key
-        if let binary = DaemonBinaryLocator.resolve() {
+        if let binary = Bundle.main.executableURL, Bundle.main.bundleURL.pathExtension == "app" {
+            env["THUNDER_AGENTD_BIN"] = binary.path
+            env["THUNDER_AGENTD_ARGS"] = "--daemon"
+        } else if let binary = DaemonBinaryLocator.resolve() {
             env["THUNDER_AGENTD_BIN"] = binary.path
         }
         env["THUNDER_REPO_ROOT"] = root.path
@@ -508,6 +535,16 @@ final class MainViewModel: ObservableObject {
         }
         if let resource = Bundle.main.resourceURL {
             roots.append(resource)
+        }
+        if let home = ProcessInfo.processInfo.environment["HOME"], !home.isEmpty {
+            roots.append(URL(fileURLWithPath: home).appendingPathComponent("Desktop/code/thunder-agent"))
+            roots.append(URL(fileURLWithPath: home).appendingPathComponent("thunder-agent"))
+        }
+        roots.append(URL(fileURLWithPath: "/Applications"))
+        for root in roots {
+            if FileManager.default.fileExists(atPath: root.appendingPathComponent("services/agent/cli.py").path) {
+                return root
+            }
         }
         for root in roots {
             var cursor = root.standardizedFileURL

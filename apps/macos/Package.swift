@@ -11,6 +11,9 @@ let package = Package(
         .executable(name: "ThunderAgentMenuBar", targets: ["ThunderAgentMenuBar"]),
         .library(name: "ThunderAgentCore", targets: ["ThunderAgentCore"])
     ],
+    dependencies: [
+        .package(path: "../../native")
+    ],
     targets: [
         .target(
             name: "ThunderAgentCore",
@@ -18,7 +21,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "SkyFree",
-            dependencies: ["ThunderAgentCore"],
+            dependencies: ["ThunderAgentCore", .product(name: "ThunderCore", package: "native")],
             path: "Sources/SkyFree"
         ),
         .executableTarget(

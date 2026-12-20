@@ -46,6 +46,7 @@ public enum DaemonConnectionState: Equatable, Sendable {
 
 public struct DaemonClientConfiguration: Sendable {
     public var binaryURL: URL?
+    public var arguments: [String]
     public var requestTimeout: TimeInterval
     public var autoRestart: Bool
     public var restartDelay: TimeInterval
@@ -53,12 +54,14 @@ public struct DaemonClientConfiguration: Sendable {
 
     public init(
         binaryURL: URL? = DaemonBinaryLocator.resolve(),
+        arguments: [String] = [],
         requestTimeout: TimeInterval = 10,
         autoRestart: Bool = true,
         restartDelay: TimeInterval = 0.5,
         maxRestartDelay: TimeInterval = 5
     ) {
         self.binaryURL = binaryURL
+        self.arguments = arguments
         self.requestTimeout = requestTimeout
         self.autoRestart = autoRestart
         self.restartDelay = restartDelay
@@ -142,7 +145,7 @@ public final class DaemonClient: @unchecked Sendable {
 
         let proc = Process()
         proc.executableURL = binaryURL
-        proc.arguments = []
+        proc.arguments = configuration.arguments
         let stdinPipe = Pipe()
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
