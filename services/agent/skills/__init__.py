@@ -1,0 +1,43 @@
+"""SkyFree Agent 本地技能包。"""
+
+from .video_edit import (
+    OPS,
+    VIDEO_EXTS,
+    VideoEditError,
+    add_subtitles,
+    compress,
+    concat,
+    default_output_path,
+    execute_video_task,
+    extract_audio,
+    extract_frame,
+    ffprobe_metadata,
+    is_video_task,
+    parse_video_task,
+    resize,
+    run_video_plan,
+    speed,
+    to_gif,
+    trim,
+)
+
+__all__ = [
+    "OPS",
+    "VIDEO_EXTS",
+    "VideoEditError",
+    "add_subtitles",
+    "compress",
+    "concat",
+    "default_output_path",
+    "execute_video_task",
+    "extract_audio",
+    "extract_frame",
+    "ffprobe_metadata",
+    "is_video_task",
+    "parse_video_task",
+    "resize",
+    "run_video_plan",
+    "speed",
+    "to_gif",
+    "trim",
+]

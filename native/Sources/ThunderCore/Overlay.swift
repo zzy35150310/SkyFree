@@ -804,7 +804,8 @@ public final class OverlayManager: @unchecked Sendable {
 
     private static func interpolate(points: [CGPoint], t: Double) -> CGPoint {
         guard points.count > 1 else { return points.first ?? .zero }
-        let scaled = t * Double(points.count - 1)
+        let eased = t * t * (3.0 - 2.0 * t)
+        let scaled = eased * Double(points.count - 1)
         let index = min(points.count - 2, Int(scaled))
         let frac = CGFloat(scaled - Double(index))
         let a = points[index]

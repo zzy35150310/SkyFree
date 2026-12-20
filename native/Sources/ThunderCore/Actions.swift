@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import QuartzCore
 
 public enum MouseButton: String, Equatable, Sendable {
     case left
@@ -43,6 +44,7 @@ public enum MouseButton: String, Equatable, Sendable {
 
 public enum Action: Equatable, Sendable {
     case move(x: Double, y: Double)
+    case movePath(points: [CGPoint], durationMs: Int)
     case click(x: Double, y: Double, button: MouseButton, clicks: Int)
     case drag(fromX: Double, fromY: Double, toX: Double, toY: Double, durationMs: Int, button: MouseButton)
     case type(text: String)
@@ -57,6 +59,7 @@ public enum Action: Equatable, Sendable {
     public var name: String {
         switch self {
         case .move: return "move"
+        case .movePath: return "move_path"
         case .click(_, _, let button, let clicks):
             if button == .right { return "right_click" }
             if button == .middle { return "middle_click" }
@@ -145,6 +148,23 @@ public extension Action {
         switch type {
         case "move":
             return .move(x: try double("x"), y: try double("y"))
+
+        case "move_path":
+            guard let raw = object["points"]?.arrayValue, !raw.isEmpty else {
+                throw ActionParseError.missingField("points")
+            }
+            var pts: [CGPoint] = []
+            for item in raw {
+                if let x = item["x"]?.doubleValue, let y = item["y"]?.doubleValue {
+                    pts.append(CGPoint(x: x, y: y))
+                } else if let pair = item.arrayValue, pair.count >= 2,
+                          let x = pair[0].doubleValue, let y = pair[1].doubleValue {
+                    pts.append(CGPoint(x: x, y: y))
+                }
+            }
+            guard !pts.isEmpty else { throw ActionParseError.invalidValue("empty points") }
+            let duration = object["duration_ms"]?.intValue ?? 300
+            return .movePath(points: pts, durationMs: max(0, min(duration, 5000)))
 
         case "click":
             let x = try double("x")
@@ -391,6 +411,26 @@ public final class ActionExecutor: @unchecked Sendable {
             postMouse(.mouseMoved, at: CGPoint(x: x, y: y), button: .left, clicks: 0)
             return MethodResult("cgevent")
 
+        case .movePath(let points, let durationMs):
+            try checkCancelled(epoch)
+            let total = max(1, durationMs)
+            let steps = max(1, min(total / 16, 120))
+            let start = CACurrentMediaTime()
+            var last = points[points.count - 1]
+            for i in 1...steps {
+                try checkCancelled(epoch)
+                let t = Double(i) / Double(steps)
+                let eased = t * t * (3.0 - 2.0 * t)  // smoothstep
+                let pos = Self.interpolatePath(points, eased)
+                postMouse(.mouseMoved, at: pos, button: .left, clicks: 0)
+                last = pos
+                let target = start + (Double(i) / Double(steps)) * Double(total) / 1000.0
+                let now = CACurrentMediaTime()
+                if target > now { usleep(useconds_t((target - now) * 1_000_000)) }
+            }
+            postMouse(.mouseMoved, at: last, button: .left, clicks: 0)
+            return MethodResult("cgevent_path")
+
         case .click(let x, let y, let button, let clicks):
             try checkCancelled(epoch)
             try postClick(x: x, y: y, button: button, clicks: clicks, epoch: epoch)
@@ -462,6 +502,15 @@ public final class ActionExecutor: @unchecked Sendable {
     }
 
     // MARK: - Mouse
+
+    private static func interpolatePath(_ points: [CGPoint], _ t: Double) -> CGPoint {
+        guard points.count > 1 else { return points.first ?? .zero }
+        let scaled = t * Double(points.count - 1)
+        let idx = min(points.count - 2, max(0, Int(scaled)))
+        let frac = CGFloat(scaled - Double(idx))
+        let a = points[idx], b = points[idx + 1]
+        return CGPoint(x: a.x + (b.x - a.x) * frac, y: a.y + (b.y - a.y) * frac)
+    }
 
     private func postMouse(
         _ type: CGEventType,

@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import inspect
+import math
 import json
 import os
 import re
@@ -1093,24 +1094,38 @@ class RealLoop:
         if target is None:
             return
         start = self._cursor_pos
-        points = [
-            (start[0] + (target[0] - start[0]) * t / 8.0,
-             start[1] + (target[1] - start[1]) * t / 8.0)
-            for t in range(1, 9)
-        ]
+        dx, dy = target[0] - start[0], target[1] - start[1]
+        dist = math.hypot(dx, dy)
+        duration_ms = int(max(220, min(650, dist * 0.45)))
+        # Slight arc so the motion looks natural instead of a ruler-straight jump.
+        nx, ny = (-dy, dx) if dist > 1 else (0.0, 0.0)
+        arc = min(60.0, dist * 0.12)
+        steps = 20
+        points: list[tuple[float, float]] = []
+        for i in range(1, steps + 1):
+            t = i / steps
+            ease = t * t * (3 - 2 * t)
+            bulge = math.sin(math.pi * ease) * arc / max(dist, 1.0)
+            points.append((
+                start[0] + dx * ease + nx * bulge,
+                start[1] + dy * ease + ny * bulge,
+            ))
         try:
             self.overlay.animate_cursor(
-                points, id="skyfree", duration_ms=180, label="SkyFree", color="cyan"
+                points, id="skyfree", duration_ms=duration_ms, label="SkyFree", color="cyan"
             )
         except Exception:
             pass
         self._cursor_pos = target
-        # Let the cursor visually arrive before the action fires.
-        time.sleep(0.20)
+        # Move the real pointer along the same path and wait for it to arrive.
         try:
-            self.executor.execute({"type": "move", "x": target[0], "y": target[1]})
+            self.executor.execute({
+                "type": "move_path",
+                "points": [{"x": x, "y": y} for x, y in points],
+                "duration_ms": duration_ms,
+            })
         except Exception:
-            pass
+            time.sleep(duration_ms / 1000.0)
 
     def _charge_usage(self, usage: dict[str, Any] | None, *, cost_usd: float = 0.0) -> None:
         if not usage and cost_usd == 0.0:

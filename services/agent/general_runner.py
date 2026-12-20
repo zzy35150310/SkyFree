@@ -262,6 +262,21 @@ async def run_task(
     subagents_every_step: bool = False,
     subagent_team: list[str] | None = None,
 ) -> int:
+    # Fast path: local video editing via ffmpeg (no LLM, no screen control).
+    try:
+        from services.agent.skills.video_edit import execute_video_task, is_video_task
+        if is_video_task(task):
+            print(f"[plan] video-edit task: {task}", flush=True)
+            result = execute_video_task(task)
+            if result and result.get("ok"):
+                print(f"[result] 完成：已生成 {result.get('output')}", flush=True)
+                return 0
+            detail = (result or {}).get("error") or "视频任务失败"
+            print(f"[result] 未完成：{detail}", flush=True)
+            return 1
+    except Exception as exc:  # noqa: BLE001
+        print(f"[notice] 视频技能不可用：{exc}", flush=True)
+
     path = find_agentd_binary(str(binary) if binary else None)
     if path is None:
         print("error: thunder-agentd not found. Run `swift build --package-path native`.", file=sys.stderr)

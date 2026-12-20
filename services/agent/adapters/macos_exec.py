@@ -61,6 +61,7 @@ PERMISSION_HINTS: dict[str, dict[str, str]] = {
 # are silently dropped by macOS, so we fail fast with a structured error.
 ACTION_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "move": ("accessibility", "post_events"),
+    "move_path": ("accessibility", "post_events"),
     "click": ("accessibility", "post_events"),
     "double_click": ("accessibility", "post_events"),
     "right_click": ("accessibility", "post_events"),
@@ -461,6 +462,23 @@ def to_native_action(action: dict[str, Any]) -> tuple[dict[str, Any], str]:
         if not isinstance(action.get("x"), (int, float)) or not isinstance(action.get("y"), (int, float)):
             raise ActionMappingError("move requires numeric 'x' and 'y'")
         return {"type": "move", "x": float(action["x"]), "y": float(action["y"])}, "move"
+    if kind == "move_path":
+        points = action.get("points")
+        if not isinstance(points, list) or not points:
+            raise ActionMappingError("move_path requires non-empty 'points'")
+        norm = []
+        for pt in points:
+            if isinstance(pt, dict) and isinstance(pt.get("x"), (int, float)) and isinstance(pt.get("y"), (int, float)):
+                norm.append({"x": float(pt["x"]), "y": float(pt["y"])})
+            elif isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                norm.append({"x": float(pt[0]), "y": float(pt[1])})
+            else:
+                raise ActionMappingError("move_path points must be {x,y}")
+        return {
+            "type": "move_path",
+            "points": norm,
+            "duration_ms": int(action.get("duration_ms", 300)),
+        }, "move_path"
     if kind in ("open_app", "openapp"):
         bundle = (
             action.get("bundle_id")

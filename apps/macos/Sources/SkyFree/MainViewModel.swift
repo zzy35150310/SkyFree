@@ -157,21 +157,36 @@ final class MainViewModel: ObservableObject {
         return (640, 400)
     }
 
-    private func moveCursor(to target: (Double, Double), label: String = "SkyFree") {
+    /// Builds a smooth eased arc from the current cursor to the target.
+    private func cursorPath(to target: (Double, Double), steps: Int = 20) -> (points: [(Double, Double)], durationMs: Int) {
         let start = cursorPos
-        var points: [JSONValue] = []
-        let steps = 6
+        let dx = target.0 - start.0
+        let dy = target.1 - start.1
+        let dist = hypot(dx, dy)
+        let durationMs = Int(max(220, min(650, dist * 0.45)))
+        let nx = dist > 1 ? -dy : 0
+        let ny = dist > 1 ? dx : 0
+        let arc = min(60, dist * 0.12)
+        var pts: [(Double, Double)] = []
         for i in 1...steps {
             let t = Double(i) / Double(steps)
-            points.append(.object([
-                "x": .number(start.0 + (target.0 - start.0) * t),
-                "y": .number(start.1 + (target.1 - start.1) * t)
-            ]))
+            let ease = t * t * (3 - 2 * t)
+            let bulge = sin(Double.pi * ease) * arc / max(dist, 1)
+            pts.append((
+                start.0 + dx * ease + nx * bulge,
+                start.1 + dy * ease + ny * bulge
+            ))
         }
+        return (pts, durationMs)
+    }
+
+    private func moveCursor(to target: (Double, Double), label: String = "SkyFree") {
+        let path = cursorPath(to: target)
+        let points: [JSONValue] = path.points.map { .object(["x": .number($0.0), "y": .number($0.1)]) }
         let params: JSONValue = .object([
             "id": .string("skyfree"),
             "points": .array(points),
-            "duration_ms": .number(220),
+            "duration_ms": .number(Double(path.durationMs)),
             "label": .string(label),
             "color": .string("cyan")
         ])
@@ -221,31 +236,25 @@ final class MainViewModel: ObservableObject {
         guard !text.isEmpty else { return }
         inputText = ""
         append(.user, text)
-        if Self.isChatMessage(text) {
-            append(.assistant, Self.chatReply(for: text))
+        if !Self.isDesktopTask(text) {
+            runChatTask(text)
             return
         }
         runTask(text)
     }
 
-    /// Route greetings / questions to a direct answer instead of the desktop loop.
-    static func isChatMessage(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lower = trimmed.lowercased()
+    /// Decide whether the message should drive the desktop loop (actions, apps,
+    /// video editing) or be answered by the chat assistant.
+    static func isDesktopTask(_ text: String) -> Bool {
+        let lower = text.lowercased()
         let actionWords = ["打开", "启动", "开启", "关闭", "搜索", "搜一下", "查一下", "查找", "输入", "点击",
                            "新建", "创建", "删除", "下载", "播放", "暂停", "计算", "发送", "复制", "粘贴",
                            "截屏", "保存", "移动", "拖动", "滚动", "切换", "运行", "在浏览器", "帮我操作",
-                           "open", "launch", "search", "type", "click", "download", "calculate"]
-        if actionWords.contains(where: { lower.contains($0) }) { return false }
-        if trimmed.count <= 16 {
-            let chatPatterns = ["你好", "您好", "你是谁", "介绍一下", "你能做什么", "你会什么", "谢谢",
-                                "hi", "hello", "hey", "?", "？", "在吗", "早上好", "晚上好"]
-            if chatPatterns.contains(where: { lower == $0 || lower.hasPrefix($0) || lower.hasSuffix($0) }) {
-                return true
-            }
-            if trimmed.hasSuffix("?") || trimmed.hasSuffix("？") { return true }
-        }
-        return false
+                           "剪", "裁剪", "截取", "拼接", "合并", "压缩", "加字幕", "字幕", "转gif", "转 gif",
+                           "提取音频", "截封面", "剪视频", "剪辑", "转码", "变速", "加速", "减速",
+                           "open", "launch", "search", "type", "click", "download", "calculate",
+                           "trim", "concat", "compress", "subtitle", "ffmpeg", "gif"]
+        return actionWords.contains(where: { lower.contains($0) })
     }
 
     static func chatReply(for text: String) -> String {
@@ -361,13 +370,22 @@ final class MainViewModel: ObservableObject {
     }
 
     private func moveCursorAndWait(to target: (Double, Double)) async {
-        moveCursor(to: target)
-        try? await Task.sleep(nanoseconds: 220_000_000)
-        // Move the real system pointer as well, so the visible hardware cursor follows too.
+        let path = cursorPath(to: target)
+        let points: [JSONValue] = path.points.map { .object(["x": .number($0.0), "y": .number($0.1)]) }
+        let overlayParams: JSONValue = .object([
+            "id": .string("skyfree"),
+            "points": .array(points),
+            "duration_ms": .number(Double(path.durationMs)),
+            "label": .string("SkyFree"),
+            "color": .string("cyan")
+        ])
+        _ = try? await client.send(RPCRequest(type: "overlay_cursor_animate", params: overlayParams))
+        cursorPos = target
+        // Move the real pointer along the same arc at 60Hz and wait until it arrives.
         _ = try? await client.exec(action: .object([
-            "type": .string("move"),
-            "x": .number(target.0),
-            "y": .number(target.1)
+            "type": .string("move_path"),
+            "points": .array(points),
+            "duration_ms": .number(Double(path.durationMs))
         ]))
     }
 
@@ -425,6 +443,54 @@ final class MainViewModel: ObservableObject {
     }
 
     // MARK: - Python sidecar (arbitrary tasks via DeepSeek)
+
+    private func runChatTask(_ text: String) {
+        guard let root = repoRoot() else {
+            append(.assistant, Self.chatReply(for: text))
+            return
+        }
+        let venvPython = root.appendingPathComponent(".venv/bin/python")
+        guard FileManager.default.isExecutableFile(atPath: venvPython.path) else {
+            append(.assistant, Self.chatReply(for: text))
+            return
+        }
+        append(.progress, L10n.t("思考中…", "Thinking…"))
+        let proc = Process()
+        proc.executableURL = venvPython
+        proc.arguments = ["-m", "services.agent.chat", "--message", text, "--json"]
+        proc.currentDirectoryURL = root
+        var env = ProcessInfo.processInfo.environment
+        if let key = Optional(SkyFreeConfig.deepSeekAPIKey()), !key.isEmpty {
+            env["DEEPSEEK_API_KEY"] = key
+        }
+        proc.environment = env
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+        Task { [weak self] in
+            do {
+                try proc.run()
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+                let output = String(data: data, encoding: .utf8) ?? ""
+                var reply: String?
+                if let range = output.range(of: "{\"ok\"", options: .backwards),
+                   let jsonStart = output.range(of: "{", options: .backwards, range: range.lowerBound..<output.endIndex),
+                   let jsonData = String(output[jsonStart.lowerBound...]).data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+                   let textReply = obj["reply"] as? String, !textReply.isEmpty {
+                    reply = textReply
+                }
+                await MainActor.run {
+                    self?.append(.assistant, reply ?? Self.chatReply(for: text))
+                }
+            } catch {
+                await MainActor.run {
+                    self?.append(.assistant, Self.chatReply(for: text))
+                }
+            }
+        }
+    }
 
     private func runSidecarTask(_ text: String) {
         guard status != .executing else {

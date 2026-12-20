@@ -44,3 +44,8 @@ uv run python scripts/agent_pipeline_smoke.py  # 连续视频小模型 + 子智�
 - 连续视频小模型：`runtime/video_stream.py` 后台 2fps 连续采样 → 帧差分 + 本地意图标签 → 时间线文本 + 抽帧条图片喂给大模型，`docs/video-stream.md`
 - 大模型多子智能体：`services/agent/subagents.py` 默认并行派发 ax/vision/motion/risk 四个侦察子智能体，Lead 可 `spawn` 追加临时子智能体，`docs/subagents.md`
 - 本地回退：DeepSeek 余额不足/401/网络不通时自动切换到本机 Ollama（优先 `qwen3:0.6b`，`SKYFREE_OLLAMA_MODEL` 可覆盖），全程离线可用
+
+## 新增能力（2026-12-20）
+- **AI 助手模式**：非桌面指令（闲聊、问答、写作）走 `services/agent/chat.py`，DeepSeek 回答并保留最近对话；桌面/视频指令才进入操控循环
+- **视频剪辑技能**：`services/agent/skills/video_edit.py`（ffmpeg/ffprobe）支持裁剪、拼接、提取音频、转 GIF、压缩、缩放、加字幕、截帧、变速；自然语言如“把桌面最新视频剪成前 5 秒”
+- **平滑鼠标**：虚拟光标与真实指针共用一条 20 点贝塞尔弧线 + smoothstep 缓动（220–650ms，按距离自适应），不再直线瞬移
