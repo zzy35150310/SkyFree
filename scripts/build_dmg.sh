@@ -11,7 +11,18 @@ APP_DIR="$DIST_DIR/$APP_NAME.app"
 STAGING_DIR="$DIST_DIR/dmg-staging"
 DMG_PATH="$DIST_DIR/${APP_NAME}-${VERSION}.dmg"
 ENTITLEMENTS="$ROOT/apps/macos/Resources/ThunderAgent.entitlements"
-SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+# Prefer a stable local signing identity ("SkyFree Local Signer") when it exists
+# in the keychain: ad-hoc signatures change their cdhash on every build, so macOS
+# silently drops every previously granted TCC permission (Accessibility, Screen
+# Recording, ...) after each rebuild. A certificate-backed signature keeps the
+# same designated requirement forever, so System Settings grants stick.
+if [ -n "${CODESIGN_IDENTITY:-}" ]; then
+    SIGN_IDENTITY="$CODESIGN_IDENTITY"
+elif security find-identity -p codesigning 2>/dev/null | grep -qF '"SkyFree Local Signer"'; then
+    SIGN_IDENTITY="SkyFree Local Signer"
+else
+    SIGN_IDENTITY="-"
+fi
 
 cleanup() {
     rm -rf "$STAGING_DIR"
@@ -103,7 +114,7 @@ printf 'APPL????' > "$APP_DIR/Contents/PkgInfo"
 echo "[build_dmg] 代码签名（identity: ${SIGN_IDENTITY}）..."
 if [ "$SIGN_IDENTITY" = "-" ]; then
     codesign --force --deep --sign - "$APP_DIR"
-else
+elif security find-identity -v -p codesigning 2>/dev/null | grep -qF "\"$SIGN_IDENTITY\""; then
     if [ ! -f "$ENTITLEMENTS" ]; then
         echo "[build_dmg] 缺少 entitlements 文件: $ENTITLEMENTS" >&2
         exit 1
@@ -111,6 +122,9 @@ else
     codesign --force --deep --options runtime --timestamp \
         --entitlements "$ENTITLEMENTS" \
         --sign "$SIGN_IDENTITY" "$APP_DIR"
+else
+    # 本地自签名证书（系统未信任）：不加 hardened runtime 与时间戳，仅用于给 TCC 一个跨版本稳定的身份
+    codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_DIR"
 fi
 codesign --verify --deep --strict --verbose=2 "$APP_DIR"
 
