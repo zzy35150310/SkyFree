@@ -32,6 +32,9 @@ rm -rf "$APP_DIR" "$STAGING_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/$EXECUTABLE"
 chmod +x "$APP_DIR/Contents/MacOS/$EXECUTABLE"
+if [ -f "$ROOT/apps/macos/Resources/AppIcon.icns" ]; then
+    cp "$ROOT/apps/macos/Resources/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
+fi
 
 echo "[build_dmg] 构建并打包原生守护进程..."
 swift build --package-path "$ROOT/native" -c release --product thunder-agentd
@@ -57,6 +60,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
     <string>SkyFree</string>
     <key>CFBundleExecutable</key>
     <string>$EXECUTABLE</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>$BUNDLE_ID</string>
     <key>CFBundleInfoDictionaryVersion</key>
