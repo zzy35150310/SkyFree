@@ -6,6 +6,7 @@ import io
 import json
 import os
 import queue
+import shlex
 import shutil
 import subprocess
 import threading
@@ -58,7 +59,11 @@ class NativeClient:
         if not path.exists():
             raise NativeBackendError(f"thunder-agentd binary not found: {path}")
         self.binary = str(path)
-        self.args = list(args or [])
+        if args is None:
+            args = shlex.split(os.environ.get("THUNDER_AGENTD_ARGS", ""))
+            if not args and path.name == "SkyFree":
+                args = ["--daemon"]
+        self.args = list(args)
         self.timeout_s = timeout_s
         self.max_restarts = max_restarts
         self.restarts = 0

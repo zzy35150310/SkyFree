@@ -33,9 +33,170 @@ from services.agent.real_loop import (  # noqa: E402
     RealObserver,
 )
 from services.agent.subagents import report_to_line  # noqa: E402
+from services.agent.verifier import VerifyResult  # noqa: E402
 
 
-def _print_event(event: dict) -> None:
+_APP_ALIASES = {
+    "计算器": "calculator", "calculator": "calculator",
+    "备忘录": "notes", "notes": "notes",
+    "文本编辑": "textedit", "textedit": "textedit",
+    "访达": "finder", "finder": "finder",
+    "终端": "terminal", "terminal": "terminal",
+    "系统设置": "systempreferences", "系统偏好设置": "systempreferences",
+    "邮件": "mail", "信息": "messages", "日历": "ical",
+    "safari": "safari", "safari浏览器": "safari",
+    "chrome": "chrome", "google chrome": "chrome",
+    "抖音": "douyin", "豆包": "doubao", "微信": "wechat",
+    "设置": "systempreferences", "音乐": "music", "照片": "photos",
+}
+
+_QUOTED_RE = __import__("re").compile(r"[“\"'「『]([^”\"'」』]{1,200})[”\"'」』]")
+_TYPE_RE = __import__("re").compile(r"(?:输入|键入|写上|写入)[：: ]?\s*(.+)$")
+_SEARCH_RE = __import__("re").compile(r"(?:搜索|搜一下|查一下|查询|查找)\s*(.+)$")
+_OPEN_RE = __import__("re").compile(r"(?:打开|启动|开启|运行)\s*([^，。,.!?！？\s并然后]+)")
+_CALC_RE = __import__("re").compile(r"(\d+)\s*[*xX×]\s*(\d+)")
+
+
+class TaskVerifier:
+    """Evidence-based acceptance for general desktop tasks.
+
+    Prevents the planner from claiming success without proof: requires at least
+    one executed action and checks task-derived facts against the post-observe
+    AX state (app/window/text), falling back to the planner's evidence string.
+    """
+
+    def __init__(self, *, timeout_s: float = 0.0) -> None:
+        self.timeout_s = timeout_s
+
+    @staticmethod
+    def _texts(snapshot: dict) -> list[str]:
+        out: list[str] = []
+        for element in snapshot.get("elements") or []:
+            if not isinstance(element, dict):
+                continue
+            for key in ("value", "title", "description"):
+                value = element.get(key)
+                if isinstance(value, str) and value.strip():
+                    out.append(value)
+        return out
+
+    def _evaluate(self, task: str, snapshot: dict, plan: dict, actions_executed: int) -> VerifyResult:
+        started = time.monotonic()
+        if actions_executed <= 0:
+            return VerifyResult(
+                passed=False,
+                reason="未执行任何动作，不能判定完成",
+                raw={"actions_executed": actions_executed},
+                elapsed_s=time.monotonic() - started,
+                model="task",
+            )
+        app_name = str(snapshot.get("app_name") or "")
+        bundle = str(snapshot.get("bundle_id") or "")
+        window = str(snapshot.get("window_title") or "")
+        texts = self._texts(snapshot)
+        haystack = "\n".join([app_name, bundle, window, *texts])
+        folded = haystack.casefold()
+        # Normalize for number/text comparison: drop commas, spaces and bidi marks.
+        norm = __import__("re").sub(r"[\s,\u200e\u200f]", "", folded)
+        checks: list[tuple[str, bool]] = []
+
+        # 1) app opened
+        for match in _OPEN_RE.finditer(task):
+            name = match.group(1).strip()
+            if not name:
+                continue
+            alias = _APP_ALIASES.get(name.casefold(), name.casefold())
+            checks.append((f"前台应用包含 {name}", alias in folded or name.casefold() in folded))
+
+        # 2) text typed (quoted or after 输入)
+        typed: list[str] = []
+        typed.extend(_QUOTED_RE.findall(task))
+        m = _TYPE_RE.search(task)
+        if m:
+            typed.append(m.group(1).strip().strip("“”\"'「」"))
+        for needle in typed:
+            needle = needle.strip()
+            if needle and len(needle) >= 2:
+                checks.append((f"界面文本包含 {needle!r}", needle.casefold() in folded))
+
+        # 3) search keyword
+        m = _SEARCH_RE.search(task)
+        if m:
+            keyword = m.group(1).strip().strip("“”\"'「」")
+            if keyword:
+                checks.append((f"搜索关键词 {keyword!r} 已出现在界面/标题", keyword.casefold() in folded))
+
+        # 4) arithmetic
+        m = _CALC_RE.search(task)
+        if m:
+            result = str(int(m.group(1)) * int(m.group(2)))
+            checks.append((f"界面显示计算结果 {result}", result in norm))
+
+        # 5) planner evidence
+        evidence = str(plan.get("evidence") or "").strip()
+        if evidence:
+            tokens = __import__("re").findall(r"[\w\u4e00-\u9fff]+", evidence.casefold())
+            tokens = [t for t in tokens if len(t) >= 2]
+            if tokens:
+                matched = any(t in norm for t in tokens)
+            else:
+                matched = __import__("re").sub(r"[\s,\u200e\u200f]", "", evidence.casefold()) in norm
+            checks.append(("规划器证据与界面一致", matched))
+
+        if not checks:
+            if evidence:
+                return VerifyResult(
+                    passed=False,
+                    reason="无法根据任务自动判定，且证据无法核对",
+                    raw={"evidence": evidence},
+                    elapsed_s=time.monotonic() - started,
+                    model="task",
+                )
+            return VerifyResult(
+                passed=False,
+                reason="没有可验证的完成证据（规划器未给出 evidence）",
+                raw={"window": window, "app_name": app_name},
+                elapsed_s=time.monotonic() - started,
+                model="task",
+            )
+
+        failed = [label for label, ok in checks if not ok]
+        passed = not failed
+        reason = "验收通过：" + "；".join(label for label, ok in checks if ok) if passed else "验收未通过：" + "；".join(failed)
+        return VerifyResult(
+            passed=passed,
+            reason=reason,
+            raw={"checks": [{"check": l, "ok": ok} for l, ok in checks]},
+            elapsed_s=time.monotonic() - started,
+            model="task",
+        )
+
+    def verify(self, task, observation, result=None, *, epoch=None, history=None) -> VerifyResult:
+        if epoch is not None:
+            epoch.raise_if_cancelled()
+        snapshot = getattr(observation, "summary", None)
+        if not isinstance(snapshot, dict):
+            snapshot = getattr(observation, "ax", observation)
+        if not isinstance(snapshot, dict):
+            snapshot = {}
+        plan = {}
+        actions_executed = 0
+        if isinstance(result, dict):
+            plan = result.get("plan") or {}
+            actions_executed = int(result.get("actions_executed") or 0)
+        return self._evaluate(task, snapshot, plan, actions_executed)
+
+
+def _make_printer():
+    state = {"last_reason": ""}
+
+    def _print_event(event: dict) -> None:
+        _print_event_impl(event, state)
+
+    return _print_event
+
+
+def _print_event_impl(event: dict, state: dict) -> None:
     etype = event.get("type")
     payload = event.get("payload") or {}
     if etype == "observe":
@@ -53,6 +214,8 @@ def _print_event(event: dict) -> None:
             print("[notice] 截图不可用，已切换为仅界面元素(AX)模式", flush=True)
     elif etype == "plan":
         workers = payload.get("worker_reports") or []
+        if payload.get("reason"):
+            state["last_reason"] = str(payload.get("reason"))
         print(
             f"[plan] done={payload.get('done')} actions={json.dumps(payload.get('actions'), ensure_ascii=False)} "
             f"reason={payload.get('reason')!r} subagents={len(workers)}",
@@ -73,6 +236,12 @@ def _print_event(event: dict) -> None:
             f"passed={payload.get('passed')} reason={payload.get('reason')!r}",
             flush=True,
         )
+        if payload.get("passed"):
+            summary = payload.get("reason") or state.get("last_reason") or "任务已完成"
+            print(f"[result] 完成：{summary}", flush=True)
+        else:
+            detail = payload.get("reason") or state.get("last_reason") or payload.get("status")
+            print(f"[result] 未完成：{detail}", flush=True)
     elif etype in ("run_cancelled", "budget_exceeded", "error"):
         print(f"[{etype}] {json.dumps(payload, ensure_ascii=False)}", flush=True)
 
@@ -137,7 +306,9 @@ async def run_task(
     try:
         if use_overlay:
             try:
-                overlay = OverlayClient(binary=path)
+                # Reuse the already connected daemon client so we never spawn a
+                # second process (and never accidentally launch a SkyFree GUI).
+                overlay = OverlayClient(client=client)
                 overlay.clear_cursors()
             except Exception:
                 overlay = None
@@ -163,11 +334,12 @@ async def run_task(
             observer=observer,
             planner=planner,
             executor=action_backend,
-            verifier=None,
+            verifier=TaskVerifier(),
             budget=Budget(max_steps=max_steps, max_tokens=200_000, max_cost_usd=2.0),
             event_log_path=log_path,
-            on_event=_print_event,
+            on_event=_make_printer(),
             overlay=overlay,
+            verify_each_step=False,
         )
         outcome = await loop.run(task, run_id=run_id)
         return 0 if outcome.status == "done" and outcome.passed else 1

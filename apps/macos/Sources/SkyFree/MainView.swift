@@ -586,14 +586,18 @@ private struct PermissionsPopover: View {
         switch kind {
         case .accessibility: return L10n.t("辅助功能", "Accessibility")
         case .screenRecording: return L10n.t("屏幕录制", "Screen Recording")
+        case .postEvents: return L10n.t("发送事件", "Post Events")
+        case .inputMonitoring: return L10n.t("输入监控", "Input Monitoring")
         case .microphone: return L10n.t("麦克风", "Microphone")
         }
     }
 
     static func localizedDetail(_ kind: PermissionKind) -> String {
         switch kind {
-        case .accessibility: return L10n.t("读取界面元素并发送点击、键盘事件", "Read UI elements and send click/keyboard events")
+        case .accessibility: return L10n.t("读取界面元素", "Read UI elements")
         case .screenRecording: return L10n.t("捕获屏幕帧并执行本地差分", "Capture frames for local diff")
+        case .postEvents: return L10n.t("发送真实的点击与键盘输入", "Send real clicks and key events")
+        case .inputMonitoring: return L10n.t("检测用户接管与全局热键（可选）", "Detect takeover and hotkeys (optional)")
         case .microphone: return L10n.t("语音指令输入（可选）", "Voice input (optional)")
         }
     }

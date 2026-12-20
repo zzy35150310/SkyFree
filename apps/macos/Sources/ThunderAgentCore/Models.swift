@@ -28,6 +28,8 @@ public enum AgentStatus: String, CaseIterable, Sendable {
 public enum PermissionKind: String, CaseIterable, Identifiable, Sendable {
     case accessibility
     case screenRecording
+    case postEvents
+    case inputMonitoring
     case microphone
 
     public var id: String { rawValue }
@@ -36,6 +38,8 @@ public enum PermissionKind: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .accessibility: return "辅助功能"
         case .screenRecording: return "屏幕录制"
+        case .postEvents: return "发送事件"
+        case .inputMonitoring: return "输入监控"
         case .microphone: return "麦克风"
         }
     }
@@ -43,20 +47,26 @@ public enum PermissionKind: String, CaseIterable, Identifiable, Sendable {
     public var detail: String {
         switch self {
         case .accessibility:
-            return "用于读取界面元素并发送点击、键盘事件。"
+            return "读取界面元素（点击/键盘还依赖下面的「发送事件」）。"
         case .screenRecording:
-            return "用于捕获屏幕帧并执行本地帧差分。"
+            return "捕获屏幕帧并执行本地帧差分。"
+        case .postEvents:
+            return "向系统发送真实的鼠标点击与键盘输入。"
+        case .inputMonitoring:
+            return "检测用户接管与全局热键（可选）。"
         case .microphone:
-            return "用于语音指令输入（可选）。"
+            return "语音指令输入（可选）。"
         }
     }
 
     public var settingsURLString: String {
         switch self {
-        case .accessibility:
+        case .accessibility, .postEvents:
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
         case .screenRecording:
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+        case .inputMonitoring:
+            return "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
         case .microphone:
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
         }
@@ -66,6 +76,8 @@ public enum PermissionKind: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .accessibility: return "accessibility"
         case .screenRecording: return "screen_recording"
+        case .postEvents: return "post_events"
+        case .inputMonitoring: return "input_monitoring"
         case .microphone: return "microphone"
         }
     }
@@ -124,8 +136,17 @@ public struct PermissionSnapshot: Equatable, Sendable {
         switch kind {
         case .accessibility: return accessibility
         case .screenRecording: return screenRecording
+        case .postEvents: return postEvents
+        case .inputMonitoring: return inputMonitoring
         case .microphone: return microphone
         }
+    }
+
+    /// Permissions required for real desktop control (click/key/type).
+    public static var requiredForControl: [PermissionKind] { [.accessibility, .postEvents, .screenRecording] }
+
+    public var missingForControl: [PermissionKind] {
+        Self.requiredForControl.filter { self[$0] != .granted }
     }
 
     public static func parse(_ value: JSONValue?) -> PermissionSnapshot? {

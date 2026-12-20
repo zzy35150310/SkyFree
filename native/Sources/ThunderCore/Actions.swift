@@ -613,36 +613,103 @@ public final class ActionExecutor: @unchecked Sendable {
 
     // MARK: - App launch
 
-    private func openApp(bundleID: String) throws {
-        var appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-        if appURL == nil {
-            // Fall back to an application name such as "抖音" / "Calculator".
-            if let path = NSWorkspace.shared.fullPath(forApplication: bundleID) {
-                appURL = URL(fileURLWithPath: path)
-            }
+    private func resolveAppURL(for query: String) -> URL? {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: query) { return url }
+        if let path = NSWorkspace.shared.fullPath(forApplication: query) { return URL(fileURLWithPath: path) }
+
+        // Common localized names -> bundle ids.
+        let aliases: [String: String] = [
+            "计算器": "com.apple.calculator", "文本编辑": "com.apple.TextEdit",
+            "备忘录": "com.apple.Notes", "日历": "com.apple.iCal",
+            "访达": "com.apple.finder", "终端": "com.apple.Terminal",
+            "系统设置": "com.apple.systempreferences", "系统偏好设置": "com.apple.systempreferences",
+            "邮件": "com.apple.mail", "信息": "com.apple.MobileSMS",
+            "地图": "com.apple.Maps", "照片": "com.apple.Photos",
+            "提醒事项": "com.apple.reminders", "音乐": "com.apple.Music",
+            "预览": "com.apple.Preview", "活动监视器": "com.apple.ActivityMonitor",
+            "磁盘工具": "com.apple.DiskUtility", "控制台": "com.apple.Console",
+            "字体册": "com.apple.FontBook", "语音备忘录": "com.apple.VoiceMemos",
+            "计算": "com.apple.calculator",
+        ]
+        if let id = aliases[query], let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+            return url
         }
-        if appURL == nil {
-            // Fuzzy match installed applications, e.g. "抖音" -> "抖音 2.app".
-            let dirs = ["/Applications", "/System/Applications", "~/Applications", "/Applications/Utilities"]
-            let fm = FileManager.default
-            outer: for dir in dirs {
-                let expanded = (dir as NSString).expandingTildeInPath
-                guard let entries = try? fm.contentsOfDirectory(atPath: expanded) else { continue }
-                for entry in entries where entry.hasSuffix(".app") {
-                    let display = String(entry.dropLast(4))
-                    if display.caseInsensitiveCompare(bundleID) == .orderedSame
-                        || display.localizedCaseInsensitiveContains(bundleID) {
-                        let candidate = URL(fileURLWithPath: expanded).appendingPathComponent(entry)
-                        if fm.isExecutableFile(atPath: candidate.path) || fm.fileExists(atPath: candidate.path) {
-                            appURL = candidate
-                            break outer
-                        }
+
+        let dirs = [
+            "/Applications", "/System/Applications", "/System/Applications/Utilities",
+            "~/Applications", "/Applications/Utilities"
+        ]
+        let fm = FileManager.default
+        var best: URL?
+        for dir in dirs {
+            let expanded = (dir as NSString).expandingTildeInPath
+            guard let entries = try? fm.contentsOfDirectory(atPath: expanded) else { continue }
+            for entry in entries where entry.hasSuffix(".app") {
+                let candidate = URL(fileURLWithPath: expanded).appendingPathComponent(entry)
+                let fileDisplay = String(entry.dropLast(4))
+                var names: Set<String> = [fileDisplay]
+                if let bundle = Bundle(path: candidate.path) {
+                    if let info = bundle.infoDictionary {
+                        if let name = info["CFBundleDisplayName"] as? String { names.insert(name) }
+                        if let name = info["CFBundleName"] as? String { names.insert(name) }
+                    }
+                    if let local = bundle.localizedInfoDictionary {
+                        if let name = local["CFBundleDisplayName"] as? String { names.insert(name) }
+                        if let name = local["CFBundleName"] as? String { names.insert(name) }
+                    }
+                }
+                for name in names {
+                    if name.caseInsensitiveCompare(query) == .orderedSame {
+                        return candidate
+                    }
+                    if name.localizedCaseInsensitiveContains(query), best == nil {
+                        best = candidate
                     }
                 }
             }
         }
-        guard let url = appURL else {
+        if let best { return best }
+
+        // Spotlight fallback for anything outside the standard folders.
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
+        process.arguments = ["kMDItemContentType == 'com.apple.application-bundle' && (kMDItemDisplayName == '*\(query)*'cd || kMDItemFSName == '*\(query)*'cd)"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        do {
+            try process.run()
+            process.waitUntilExit()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            if let text = String(data: data, encoding: .utf8) {
+                for line in text.split(whereSeparator: \.isNewline) {
+                    let path = String(line).trimmingCharacters(in: .whitespaces)
+                    if path.hasSuffix(".app"), fm.fileExists(atPath: path) {
+                        return URL(fileURLWithPath: path)
+                    }
+                }
+            }
+        } catch {
+            // ignore
+        }
+        return nil
+    }
+
+    private func openApp(bundleID: String) throws {
+        guard let url = resolveAppURL(for: bundleID) else {
             throw ActionError.appNotFound(bundleID)
+        }
+        let targetBundle = Bundle(url: url)?.bundleIdentifier
+        if let targetBundle {
+            // If the app is already running, activate it directly (opening again
+            // may not bring its windows to the front).
+            if let running = NSRunningApplication.runningApplications(withBundleIdentifier: targetBundle).first {
+                running.activate(options: [.activateAllWindows])
+                for _ in 0..<15 {
+                    if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == targetBundle { break }
+                    usleep(100_000)
+                }
+                return
+            }
         }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
@@ -662,10 +729,23 @@ public final class ActionExecutor: @unchecked Sendable {
             DispatchQueue.main.async(execute: launch)
         }
         if semaphore.wait(timeout: .now() + 2.5) == .timedOut {
-            return  // still launching; treat as accepted
+            // Still launching: wait briefly for it to come to the front, then accept.
+            if let targetBundle {
+                for _ in 0..<15 {
+                    if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == targetBundle { break }
+                    usleep(100_000)
+                }
+            }
+            return
         }
         if let openError {
             throw ActionError.failed("open_app failed: \(openError.localizedDescription)")
+        }
+        if let targetBundle {
+            for _ in 0..<15 {
+                if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == targetBundle { break }
+                usleep(100_000)
+            }
         }
     }
 

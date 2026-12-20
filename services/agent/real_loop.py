@@ -348,7 +348,7 @@ _DEEPSEEK_SYSTEM_PROMPT = """\
 You control a macOS desktop through a JSON action protocol. Reply with ONLY a
 JSON object:
 {"done": false, "reason": "<short reason>", "actions": [<action>, ...]}
-or {"done": true, "reason": "<why the task is complete>", "actions": []}.
+or {"done": true, "reason": "<why the task is complete>", "evidence": "<exact text currently visible on screen that proves completion>", "actions": []}.
 Allowed actions:
 - {"type": "open_app", "bundle_id": "com.apple.TextEdit"}  (or {"type":"open_app","name":"抖音"})
 - {"type": "type", "text": "..."}
@@ -376,7 +376,7 @@ and you will be called again with those sub-agent reports attached.
 _DEEPSEEK_SYSTEM_PROMPT_SHORT = """\
 你控制 macOS 桌面，只能回复一个 JSON 对象：
 {"done": false, "reason": "简短原因", "actions": [<动作>, ...]}
-或 {"done": true, "reason": "完成原因", "actions": []}。
+或 {"done": true, "reason": "完成原因", "evidence": "屏幕上能看到的完成证据原文", "actions": []}。
 动作：{"type":"open_app","bundle_id":"com.apple.calculator"} / {"type":"open_app","name":"计算器"} /
 {"type":"type","text":"..."} / {"type":"key","key":"return|escape|tab|1|2|...","modifiers":[]} /
 {"type":"click","x":123,"y":456} / {"type":"ax_press","element_id":"e12"} /
@@ -399,7 +399,10 @@ def _validate_plan(data: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("each action must be an object with a string 'type'")
     done = bool(data.get("done", False))
     reason = str(data.get("reason", ""))
-    plan: dict[str, Any] = {"actions": actions, "done": done, "reason": reason}
+    evidence = str(data.get("evidence", "") or "")
+    plan: dict[str, Any] = {
+        "actions": actions, "done": done, "reason": reason, "evidence": evidence
+    }
     spawn = data.get("spawn")
     if isinstance(spawn, list):
         plan["spawn"] = [s for s in spawn if isinstance(s, dict)]
@@ -955,6 +958,7 @@ class RealLoop:
         on_event: Callable[[dict[str, Any]], None] | None = None,
         max_verify_failures: int = 10,
         overlay: Any | None = None,
+        verify_each_step: bool = True,
     ) -> None:
         self.observer = observer
         self.planner = planner
@@ -967,6 +971,8 @@ class RealLoop:
         self.epochs = EpochManager()
         self._token: EpochToken | None = None
         self.overlay = overlay
+        self.verify_each_step = bool(verify_each_step)
+        self._last_plan: dict[str, Any] = {}
         self._cursor_pos: tuple[float, float] = (640.0, 400.0)
 
     # ---- helpers -----------------------------------------------------------
@@ -1260,6 +1266,7 @@ class RealLoop:
                     raise TypeError(f"planner returned unsupported type: {type(plan)!r}")
                 actions = list(plan.get("actions") or [])
                 done = bool(plan.get("done"))
+                self._last_plan = dict(plan)
                 self._emit(
                     token,
                     "plan",
@@ -1287,7 +1294,16 @@ class RealLoop:
                     if self.verifier is not None and last_verify is None:
                         verify_started = time.monotonic()
                         verdict = await self._run_verifier(
-                            task, observation, {"actions": [], "results": []}, token, history
+                            task,
+                            observation,
+                            {
+                                "actions": [],
+                                "results": [],
+                                "plan": plan,
+                                "actions_executed": getattr(self, "_actions_executed", 0),
+                            },
+                            token,
+                            history,
                         )
                         self._check(token)
                         last_verify = verdict
@@ -1419,7 +1435,7 @@ class RealLoop:
 
                 # ---- verify ------------------------------------------------
                 verdict: VerifyResult | None = None
-                if self.verifier is not None:
+                if self.verifier is not None and self.verify_each_step:
                     verify_started = time.monotonic()
                     verdict = await self._run_verifier(
                         task,
@@ -1506,6 +1522,10 @@ class RealLoop:
         history: list[dict[str, Any]],
     ) -> VerifyResult:
         verifier = self.verifier
+        if isinstance(result, dict):
+            result = dict(result)
+            result.setdefault("actions_executed", getattr(self, "_actions_executed", 0))
+            result.setdefault("plan", getattr(self, "_last_plan", {}))
         if hasattr(verifier, "verify"):
             try:
                 res = verifier.verify(

@@ -12,6 +12,10 @@ enum PermissionService {
             return AXIsProcessTrusted() ? .granted : .denied
         case .screenRecording:
             return CGPreflightScreenCaptureAccess() ? .granted : .denied
+        case .postEvents:
+            return CGPreflightPostEventAccess() ? .granted : .denied
+        case .inputMonitoring:
+            return CGPreflightListenEventAccess() ? .granted : .denied
         case .microphone:
             switch AVCaptureDevice.authorizationStatus(for: .audio) {
             case .authorized:
@@ -36,6 +40,16 @@ enum PermissionService {
         case .screenRecording:
             if !CGPreflightScreenCaptureAccess() {
                 _ = CGRequestScreenCaptureAccess()
+            }
+            completion()
+        case .postEvents:
+            if !CGPreflightPostEventAccess() {
+                _ = CGRequestPostEventAccess()
+            }
+            completion()
+        case .inputMonitoring:
+            if !CGPreflightListenEventAccess() {
+                _ = CGRequestListenEventAccess()
             }
             completion()
         case .microphone:

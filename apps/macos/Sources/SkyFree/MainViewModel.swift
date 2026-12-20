@@ -61,6 +61,7 @@ final class MainViewModel: ObservableObject {
     @Published var apiStatus: String = ""
     @Published var apiConfigured: Bool = false
     @Published var apiTesting: Bool = false
+    @Published var lastResult: String?
     @Published var liveTranscript: String = ""
     @Published var voiceActive: Bool = false
 
@@ -118,7 +119,7 @@ final class MainViewModel: ObservableObject {
         // is the one that captures the screen and sends input events, so its
         // TCC identity is what must be granted in System Settings.
         Task { [weak self] in
-            let snapshot = try? await self?.client.fetchPermissions(request: true)
+            let snapshot = try? await self?.client.fetchPermissions(request: false)
             await MainActor.run {
                 guard let self else { return }
                 if let snapshot {
@@ -137,7 +138,6 @@ final class MainViewModel: ObservableObject {
                         "Screen Recording permission is missing: enable \(label) in System Settings → Privacy & Security → Screen Recording, then reopen the app."
                     ))
                 }
-                PermissionService.openSettings(for: .screenRecording)
             }
             if ax != .granted {
                 let label = snapshot == nil ? "守护进程" : "thunder-agentd"
@@ -147,7 +147,6 @@ final class MainViewModel: ObservableObject {
                         "Accessibility permission is missing: enable \(label) in System Settings → Privacy & Security → Accessibility."
                     ))
                 }
-                PermissionService.openSettings(for: .accessibility)
             }
         }
     }
@@ -254,7 +253,45 @@ final class MainViewModel: ObservableObject {
         guard !text.isEmpty else { return }
         inputText = ""
         append(.user, text)
+        if Self.isChatMessage(text) {
+            append(.assistant, Self.chatReply(for: text))
+            return
+        }
         runTask(text)
+    }
+
+    /// Route greetings / questions to a direct answer instead of the desktop loop.
+    static func isChatMessage(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        let actionWords = ["打开", "启动", "开启", "关闭", "搜索", "搜一下", "查一下", "查找", "输入", "点击",
+                           "新建", "创建", "删除", "下载", "播放", "暂停", "计算", "发送", "复制", "粘贴",
+                           "截屏", "保存", "移动", "拖动", "滚动", "切换", "运行", "在浏览器", "帮我操作",
+                           "open", "launch", "search", "type", "click", "download", "calculate"]
+        if actionWords.contains(where: { lower.contains($0) }) { return false }
+        if trimmed.count <= 16 {
+            let chatPatterns = ["你好", "您好", "你是谁", "介绍一下", "你能做什么", "你会什么", "谢谢",
+                                "hi", "hello", "hey", "?", "？", "在吗", "早上好", "晚上好"]
+            if chatPatterns.contains(where: { lower == $0 || lower.hasPrefix($0) || lower.hasSuffix($0) }) {
+                return true
+            }
+            if trimmed.hasSuffix("?") || trimmed.hasSuffix("？") { return true }
+        }
+        return false
+    }
+
+    static func chatReply(for text: String) -> String {
+        let lower = text.lowercased()
+        if lower.contains("你是谁") || lower.contains("介绍一下") || lower.contains("你能做什么") || lower.contains("你会什么") {
+            return L10n.t(
+                "我是 SkyFree，一个本地桌面智能体。可以直接对我说“打开计算器并计算 56×78”“打开备忘录新建一条”“用浏览器搜索某个词”等，我会真的去操作这台电脑，并在关键操作前征求你的确认。",
+                "I'm SkyFree, a local desktop agent. Ask me things like \"open Calculator and compute 56×78\" or \"search for X in the browser\" and I'll actually operate this Mac, asking before risky steps."
+            )
+        }
+        if lower.contains("谢谢") {
+            return L10n.t("不客气，有需要随时叫我。", "You're welcome — just ask anytime.")
+        }
+        return L10n.t("你好，我是 SkyFree。告诉我你想在这台电脑上做什么吧。", "Hi, I'm SkyFree. Tell me what you'd like to do on this computer.")
     }
 
     func submitSuggestion(_ text: String) {
@@ -415,6 +452,17 @@ final class MainViewModel: ObservableObject {
             append(.error, L10n.t("未找到仓库目录，无法启动侧车。", "Repo directory not found; cannot start sidecar."))
             return
         }
+        let missing = PermissionKind.allCases.filter {
+            PermissionSnapshot.requiredForControl.contains($0) && permissionStatuses[$0] != .granted
+        }
+        if !missing.isEmpty {
+            let names = missing.map { Self.localizedPermissionName($0) }.joined(separator: "、")
+            append(.notice, L10n.t(
+                "还缺系统权限：\(names)。请点右上角「权限」→「设置」去勾选 SkyFree，然后重新打开应用再试。",
+                "Missing system permissions: \(names). Open Permissions (top right) → Settings, enable SkyFree, then reopen the app."
+            ))
+            return
+        }
         let key = SkyFreeConfig.deepSeekAPIKey()
         if key.isEmpty {
             append(.notice, L10n.t("未配置 DEEPSEEK_API_KEY，暂时只能运行内置演示任务（试试“计算 12×34”）。", "DEEPSEEK_API_KEY is not set; only built-in demo tasks are available for now (try \"Calculate 12×34\")."))
@@ -485,6 +533,12 @@ final class MainViewModel: ObservableObject {
             let line = String(sidecarBuffer[..<idx]).trimmingCharacters(in: .whitespaces)
             sidecarBuffer = String(sidecarBuffer[sidecarBuffer.index(after: idx)...])
             guard !line.isEmpty else { continue }
+            if line.hasPrefix("[result]") {
+                let summary = line.replacingOccurrences(of: "[result] ", with: "")
+                lastResult = summary
+                append(.assistant, summary)
+                continue
+            }
             if let friendly = Self.friendlySidecarLine(line) {
                 if friendly.isEmpty { continue }
                 append(.notice, friendly)
@@ -495,6 +549,16 @@ final class MainViewModel: ObservableObject {
         }
     }
 
+    static func localizedPermissionName(_ kind: PermissionKind) -> String {
+        switch kind {
+        case .accessibility: return L10n.t("辅助功能", "Accessibility")
+        case .screenRecording: return L10n.t("屏幕录制", "Screen Recording")
+        case .postEvents: return L10n.t("发送事件", "Post Events")
+        case .inputMonitoring: return L10n.t("输入监控", "Input Monitoring")
+        case .microphone: return L10n.t("麦克风", "Microphone")
+        }
+    }
+
     /// Turn raw runner error payloads into readable Chinese guidance instead of
     /// dumping JSON error codes at the user.
     private static func friendlySidecarLine(_ line: String) -> String? {
@@ -502,6 +566,12 @@ final class MainViewModel: ObservableObject {
         let lower = line.lowercased()
         if lower.contains("screen recording") || lower.contains("permission_denied") && lower.contains("captur") {
             return "需要「屏幕录制」权限：系统设置 → 隐私与安全性 → 屏幕录制，勾选 SkyFree 后重新打开应用。"
+        }
+        if lower.contains("post_events") {
+            return "需要「发送事件」权限（与「辅助功能」同一面板）：系统设置 → 隐私与安全性 → 辅助功能，勾选 SkyFree 后重新打开应用。"
+        }
+        if lower.contains("input_monitoring") {
+            return "需要「输入监控」权限：系统设置 → 隐私与安全性 → 输入监控，勾选 SkyFree 后重新打开应用。"
         }
         if lower.contains("accessibility") || lower.contains("not allowed to send") || lower.contains("assistive") {
             return "需要「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能，勾选 SkyFree 后重新打开应用。"
