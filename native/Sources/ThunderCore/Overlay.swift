@@ -308,6 +308,33 @@ public enum DoubaoCursorShape {
         return smoothClosedPath(points)
     }
 
+    /// Same pointer outline in top-left (CGEvent-style, y down) coordinates —
+    /// used for hit-testing the virtual cursor against the real mouse.
+    public static func pathTopLeft(tip: CGPoint, height: CGFloat = defaultHeight) -> CGPath {
+        let scale = height / designHeight
+        let points = outline.map { point in
+            CGPoint(
+                x: tip.x + (point.x - designHotspot.x) * scale,
+                y: tip.y + (point.y - designHotspot.y) * scale
+            )
+        }
+        return smoothClosedPath(points)
+    }
+
+    /// True when `point` (top-left coordinates) lands on the pointer shape or
+    /// within `margin` points of it — used to grab the cursor with the real mouse.
+    public static func hitTest(
+        tip: CGPoint,
+        point: CGPoint,
+        margin: CGFloat = 12.0,
+        height: CGFloat = defaultHeight
+    ) -> Bool {
+        let shape = pathTopLeft(tip: tip, height: height)
+        if shape.contains(point) { return true }
+        let grab = shape.copy(strokingWithWidth: margin, lineCap: .round, lineJoin: .round, miterLimit: 10)
+        return grab.contains(point)
+    }
+
     /// Smooth closed curve through all points: centripetal Catmull-Rom
     /// (alpha = 0.5, Barry-Goldman form) emitted as cubic Béziers. Centripetal
     /// knot spacing keeps the three tight rounded corners free of overshoot.
@@ -703,6 +730,12 @@ public final class OverlayManager: @unchecked Sendable {
     private var cursorStates: [String: OverlayAnnotation] = [:]
     private var cursorTimer: Timer?
     private var cursorAnimations: [String: (points: [CGPoint], start: CFTimeInterval, duration: CFTimeInterval)] = [:]
+    // Drag-with-real-mouse: a listen-only tap lets the user grab the pointer.
+    private var cursorDragTap: CFMachPort?
+    private var cursorDragRunLoopSource: CFRunLoopSource?
+    private var cursorDragTapUnavailable = false
+    private var draggingCursorID: String?
+    private var cursorDragOffset: CGPoint = .zero
 
     public init() {}
 
@@ -786,14 +819,48 @@ public final class OverlayManager: @unchecked Sendable {
 
     public func animateCursor(id: String = "agent", points: [CGPoint], durationMs: Int, label: String? = nil, color: String? = nil) {
         assert(Thread.isMainThread, "OverlayManager.animateCursor must be called on the main thread")
-        guard let first = points.first else { return }
-        let startAnnotation = OverlayAnnotation(kind: .cursor, x: Double(first.x), y: Double(first.y), label: label, color: color)
+        guard let first = points.first, let target = points.last else { return }
+        // While the user is holding this pointer with the real mouse, the user wins.
+        if draggingCursorID == id { return }
+
+        var path = points
+        if let state = cursorStates[id], let sx = state.x, let sy = state.y {
+            let displayed = CGPoint(x: sx, y: sy)
+            // The pointer may have been dragged elsewhere (or still be travelling):
+            // glide from where it actually is instead of teleporting back to the
+            // automation's assumed start point.
+            if hypot(displayed.x - first.x, displayed.y - first.y) > 0.75 {
+                path = Self.rebasedArc(from: displayed, to: target, sampleCount: max(2, points.count - 1))
+            }
+        }
+        let start = path[0]
+        let startAnnotation = OverlayAnnotation(kind: .cursor, x: Double(start.x), y: Double(start.y), label: label, color: color)
         cursorStates[id] = startAnnotation
         renderCursors()
-        guard points.count > 1, durationMs > 0 else { return }
+        guard path.count > 1, durationMs > 0 else { return }
         let duration = Double(durationMs) / 1000.0
-        cursorAnimations[id] = (points: points, start: CACurrentMediaTime(), duration: duration)
+        cursorAnimations[id] = (points: path, start: CACurrentMediaTime(), duration: duration)
         startCursorTimerIfNeeded()
+    }
+
+    /// Smooth eased arc from `start` to `target` (same shape as the Python
+    /// planner uses), returned as evenly sampled points starting at `start`.
+    static func rebasedArc(from start: CGPoint, to target: CGPoint, sampleCount: Int) -> [CGPoint] {
+        let dx = target.x - start.x
+        let dy = target.y - start.y
+        let dist = hypot(dx, dy)
+        var out = [start]
+        guard dist > 0.5 else { return out }
+        let nx = -dy / dist
+        let ny = dx / dist
+        let arc = min(60.0, dist * 0.12)
+        for i in 1...max(1, sampleCount) {
+            let t = Double(i) / Double(max(1, sampleCount))
+            let ease = t * t * (3.0 - 2.0 * t)
+            let bulge = sin(Double.pi * ease) * arc
+            out.append(CGPoint(x: start.x + dx * ease + nx * bulge, y: start.y + dy * ease + ny * bulge))
+        }
+        return out
     }
 
     public func clearCursors() {
@@ -802,6 +869,7 @@ public final class OverlayManager: @unchecked Sendable {
         cursorTimer = nil
         cursorAnimations.removeAll()
         cursorStates.removeAll()
+        removeCursorDragTap()
         for panel in cursorPanels {
             panel.orderOut(nil)
             panel.close()
@@ -823,6 +891,8 @@ public final class OverlayManager: @unchecked Sendable {
         let now = CACurrentMediaTime()
         var finished: [String] = []
         for (id, anim) in cursorAnimations {
+            // A pointer held by the user's real mouse is not driven by automation.
+            if id == draggingCursorID { continue }
             let progress = min(1.0, max(0.0, (now - anim.start) / anim.duration))
             let pos = Self.interpolate(points: anim.points, t: progress)
             if var state = cursorStates[id] {
@@ -892,6 +962,109 @@ public final class OverlayManager: @unchecked Sendable {
             view.annotations = annotations
             view.needsDisplay = true
         }
+        installCursorDragTapIfNeeded()
+    }
+
+    // MARK: - Dragging the virtual pointer with the real mouse
+
+    /// Listen-only tap on left mouse down/drag/up across the session. Lets the
+    /// user grab the virtual pointer with their real mouse and move it anywhere.
+    private func installCursorDragTapIfNeeded() {
+        guard cursorDragTap == nil, !cursorDragTapUnavailable else { return }
+        let types: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+        var mask: CGEventMask = 0
+        for type in types {
+            mask |= CGEventMask(1) << CGEventMask(type.rawValue)
+        }
+        let callback: CGEventTapCallBack = { _, type, event, refcon in
+            guard let refcon else { return Unmanaged.passUnretained(event) }
+            let manager = Unmanaged<OverlayManager>.fromOpaque(refcon).takeUnretainedValue()
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                if let tap = manager.cursorDragTap {
+                    CGEvent.tapEnable(tap: tap, enable: true)
+                }
+                return Unmanaged.passUnretained(event)
+            }
+            manager.handleCursorDragEvent(type: type, event: event)
+            return Unmanaged.passUnretained(event)
+        }
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .listenOnly,
+            eventsOfInterest: mask,
+            callback: callback,
+            userInfo: Unmanaged.passUnretained(self).toOpaque()
+        ) else {
+            cursorDragTapUnavailable = true
+            return
+        }
+        cursorDragTap = tap
+        if let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) {
+            cursorDragRunLoopSource = source
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        }
+        CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    private func removeCursorDragTap() {
+        draggingCursorID = nil
+        if let tap = cursorDragTap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            cursorDragTap = nil
+        }
+        if let source = cursorDragRunLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            cursorDragRunLoopSource = nil
+        }
+    }
+
+    /// All coordinates here are global top-left (CGEvent convention) — the same
+    /// space cursor states use, so no screen-frame flipping is needed.
+    private func handleCursorDragEvent(type: CGEventType, event: CGEvent) {
+        // Never react to SkyFree's own synthetic clicks/drags.
+        if SyntheticEvent.isSynthetic(event, marker: SyntheticEvent.marker) { return }
+        let mouse = event.location
+        switch type {
+        case .leftMouseDown:
+            guard draggingCursorID == nil, let hit = cursorHitTest(at: mouse) else { return }
+            let tip = CGPoint(
+                x: cursorStates[hit]?.x ?? Double(mouse.x),
+                y: cursorStates[hit]?.y ?? Double(mouse.y)
+            )
+            draggingCursorID = hit
+            cursorDragOffset = CGPoint(x: tip.x - mouse.x, y: tip.y - mouse.y)
+            cursorAnimations.removeValue(forKey: hit)
+            if cursorAnimations.isEmpty {
+                cursorTimer?.invalidate()
+                cursorTimer = nil
+            }
+        case .leftMouseDragged:
+            guard let id = draggingCursorID, var state = cursorStates[id] else { return }
+            state.x = Double(mouse.x + cursorDragOffset.x)
+            state.y = Double(mouse.y + cursorDragOffset.y)
+            cursorStates[id] = state
+            renderCursors()
+        case .leftMouseUp:
+            draggingCursorID = nil
+        default:
+            break
+        }
+    }
+
+    /// Returns the id of the cursor under `point` (shape + 12pt grab margin).
+    private func cursorHitTest(at point: CGPoint) -> String? {
+        var best: (id: String, distance: CGFloat)?
+        for (id, state) in cursorStates {
+            guard let x = state.x, let y = state.y else { continue }
+            let tip = CGPoint(x: x, y: y)
+            guard DoubaoCursorShape.hitTest(tip: tip, point: point) else { continue }
+            let distance = hypot(point.x - tip.x, point.y - tip.y)
+            if best == nil || distance < best!.distance {
+                best = (id, distance)
+            }
+        }
+        return best?.id
     }
 
     private func configureAppIfNeeded() {

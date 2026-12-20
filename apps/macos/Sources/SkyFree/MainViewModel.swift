@@ -381,12 +381,8 @@ final class MainViewModel: ObservableObject {
         ])
         _ = try? await client.send(RPCRequest(type: "overlay_cursor_animate", params: overlayParams))
         cursorPos = target
-        // Move the real pointer along the same arc at 60Hz and wait until it arrives.
-        _ = try? await client.exec(action: .object([
-            "type": .string("move_path"),
-            "points": .array(points),
-            "duration_ms": .number(Double(path.durationMs))
-        ]))
+        // Wait for the virtual cursor to arrive; never touch the user's real mouse.
+        try? await Task.sleep(nanoseconds: UInt64(path.durationMs) * 1_000_000)
     }
 
     private func dockIconCenter(titles: [String]) async throws -> (Double, Double)? {

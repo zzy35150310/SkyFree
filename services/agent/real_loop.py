@@ -1117,15 +1117,10 @@ class RealLoop:
         except Exception:
             pass
         self._cursor_pos = target
-        # Move the real pointer along the same path and wait for it to arrive.
-        try:
-            self.executor.execute({
-                "type": "move_path",
-                "points": [{"x": x, "y": y} for x, y in points],
-                "duration_ms": duration_ms,
-            })
-        except Exception:
-            time.sleep(duration_ms / 1000.0)
+        # Virtual cursor only: wait for the animation to arrive. The real system
+        # pointer is deliberately NOT moved — the user keeps their own mouse, and
+        # the daemon clicks/drags without relocating it.
+        time.sleep(duration_ms / 1000.0)
 
     def _charge_usage(self, usage: dict[str, Any] | None, *, cost_usd: float = 0.0) -> None:
         if not usage and cost_usd == 0.0:

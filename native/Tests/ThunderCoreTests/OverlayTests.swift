@@ -161,6 +161,34 @@ final class OverlayTests: XCTestCase {
         XCTAssertGreaterThan(box.height, 34.0)
     }
 
+    func testDoubaoCursorTopLeftShapeAndHitTest() {
+        let tip = CGPoint(x: 100, y: 100)
+        let box = DoubaoCursorShape.pathTopLeft(tip: tip).boundingBoxOfPath
+        // Top-left (y down) space: pointer extends right and DOWN from the tip.
+        XCTAssertEqual(box.minX, tip.x - 1.2, accuracy: 1.0)
+        XCTAssertEqual(box.maxX, tip.x + 34.7, accuracy: 1.2)
+        XCTAssertEqual(box.minY, tip.y - 1.2, accuracy: 1.0)
+        XCTAssertEqual(box.maxY, tip.y + 34.9, accuracy: 1.2)
+
+        // Body and the 12pt grab margin around the tip are grabbable.
+        XCTAssertTrue(DoubaoCursorShape.hitTest(tip: tip, point: CGPoint(x: 117, y: 118)))
+        XCTAssertTrue(DoubaoCursorShape.hitTest(tip: tip, point: CGPoint(x: 95, y: 97)))
+        // Far-away desktop points are not.
+        XCTAssertFalse(DoubaoCursorShape.hitTest(tip: tip, point: CGPoint(x: 220, y: 220)))
+        XCTAssertFalse(DoubaoCursorShape.hitTest(tip: tip, point: CGPoint(x: 100, y: 60)))
+    }
+
+    func testRebasedArcSpansFromDisplayedPositionToTarget() {
+        let start = CGPoint(x: 40, y: 80)
+        let target = CGPoint(x: 340, y: 180)
+        let arc = OverlayManager.rebasedArc(from: start, to: target, sampleCount: 20)
+        XCTAssertEqual(arc.count, 21)
+        XCTAssertEqual(arc.first!.x, start.x, accuracy: 1e-6)
+        XCTAssertEqual(arc.first!.y, start.y, accuracy: 1e-6)
+        XCTAssertEqual(arc.last!.x, target.x, accuracy: 1e-3)
+        XCTAssertEqual(arc.last!.y, target.y, accuracy: 1e-3)
+    }
+
     @MainActor
     func testCursorRenderPreview() throws {
         let frame = CGRect(x: 0, y: 0, width: 360, height: 150)

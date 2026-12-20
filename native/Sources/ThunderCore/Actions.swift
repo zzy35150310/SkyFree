@@ -433,8 +433,8 @@ public final class ActionExecutor: @unchecked Sendable {
 
         case .click(let x, let y, let button, let clicks):
             try checkCancelled(epoch)
-            try postClick(x: x, y: y, button: button, clicks: clicks, epoch: epoch)
-            return MethodResult("cgevent")
+            let method = try postClick(x: x, y: y, button: button, clicks: clicks, epoch: epoch)
+            return MethodResult(method)
 
         case .drag(let fromX, let fromY, let toX, let toY, let durationMs, let button):
             try postDrag(
@@ -466,20 +466,23 @@ public final class ActionExecutor: @unchecked Sendable {
         case .scroll(let dx, let dy, let x, let y):
             try checkCancelled(epoch)
             if let x, let y {
-                postMouse(.mouseMoved, at: CGPoint(x: x, y: y), button: .left, clicks: 0)
+                // Wheel events are routed by pointer position. Move the pointer to
+                // (x, y) while it is hidden, post the wheel, then put it straight
+                // back so the user's mouse never appears to move.
+                let point = CGPoint(x: x, y: y)
+                let origin = CGEvent(source: nil)?.location
+                hideSystemPointer()
+                postMouse(.mouseMoved, at: point, button: .left, clicks: 0)
+                usleep(8_000)
+                let event = try makeScrollEvent(dx: dx, dy: dy)
+                event.post(tap: .cghidEventTap)
+                usleep(8_000)
+                if let origin { restorePointerIfUnmoved(to: origin, expectedAt: point) }
+                showSystemPointer()
+            } else {
+                let event = try makeScrollEvent(dx: dx, dy: dy)
+                event.post(tap: .cghidEventTap)
             }
-            guard let event = CGEvent(
-                scrollWheelEvent2Source: source,
-                units: .pixel,
-                wheelCount: 2,
-                wheel1: Int32(dy.rounded()),
-                wheel2: Int32(dx.rounded()),
-                wheel3: 0
-            ) else {
-                throw ActionError.eventCreationFailed("scroll")
-            }
-            SyntheticEvent.stamp(event, marker: marker)
-            event.post(tap: .cghidEventTap)
             return MethodResult("cgevent")
 
         case .openApp(let bundleID):
@@ -533,10 +536,43 @@ public final class ActionExecutor: @unchecked Sendable {
         event.post(tap: .cghidEventTap)
     }
 
-    private func postClick(x: Double, y: Double, button: MouseButton, clicks: Int, epoch: Int) throws {
+    private func makeScrollEvent(dx: Double, dy: Double) throws -> CGEvent {
+        guard let event = CGEvent(
+            scrollWheelEvent2Source: source,
+            units: .pixel,
+            wheelCount: 2,
+            wheel1: Int32(dy.rounded()),
+            wheel2: Int32(dx.rounded()),
+            wheel3: 0
+        ) else {
+            throw ActionError.eventCreationFailed("scroll")
+        }
+        SyntheticEvent.stamp(event, marker: marker)
+        return event
+    }
+
+    /// Performs a click at (x, y) without relocating the user's real pointer.
+    ///
+    /// 1. Preferred: ask the Accessibility element under the point to press
+    ///    itself — nothing moves at all.
+    /// 2. Fallback (double/right click, or elements without AXPress): synthesize
+    ///    the click events while the system pointer is hidden, then put the
+    ///    pointer back exactly where the user had it before showing it again.
+    ///    If the user moved the mouse during the click we never fight them.
+    private func postClick(x: Double, y: Double, button: MouseButton, clicks: Int, epoch: Int) throws -> String {
         let point = CGPoint(x: x, y: y)
-        postMouse(.mouseMoved, at: point, button: .left, clicks: 0)
-        usleep(12_000)
+
+        if button == .left, clicks == 1, try axPressAtPoint(point, epoch: epoch) {
+            return "axpress_at_point"
+        }
+
+        let origin = CGEvent(source: nil)?.location
+        hideSystemPointer()
+        defer {
+            if let origin { restorePointerIfUnmoved(to: origin, expectedAt: point) }
+            showSystemPointer()
+        }
+
         var buttonIsDown = false
         defer {
             if buttonIsDown {
@@ -554,8 +590,53 @@ public final class ActionExecutor: @unchecked Sendable {
                 usleep(40_000)
             }
         }
+        return "cgevent"
     }
 
+    /// Tries to press the AX element under `point` (no pointer movement).
+    private func axPressAtPoint(_ point: CGPoint, epoch: Int) throws -> Bool {
+        try checkCancelled(epoch)
+        let systemWide = AXUIElementCreateSystemWide()
+        var element: AXUIElement?
+        let copyError = AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &element)
+        guard copyError == .success, let element else { return false }
+        var rawActions: CFArray?
+        guard AXUIElementCopyActionNames(element, &rawActions) == .success,
+              let actions = rawActions as? [String] else { return false }
+        let press = kAXPressAction as String
+        guard actions.contains(press) else { return false }
+        return AXUIElementPerformAction(element, press as CFString) == .success
+    }
+
+    /// Restores the real pointer to `origin` only if it still sits where our
+    /// synthetic event left it (otherwise the user took over and we leave it).
+    /// Waits briefly for the posted event to actually land on `landmark`,
+    /// because event dispatch can lag behind `post`.
+    private func restorePointerIfUnmoved(to origin: CGPoint, expectedAt landmark: CGPoint) {
+        var current = CGEvent(source: nil)?.location ?? .zero
+        let deadline = Date().addingTimeInterval(0.1)
+        while Date() < deadline,
+              hypot(current.x - landmark.x, current.y - landmark.y) > 2.0,
+              hypot(current.x - origin.x, current.y - origin.y) <= 0.5 {
+            usleep(4_000)
+            current = CGEvent(source: nil)?.location ?? .zero
+        }
+        guard hypot(current.x - landmark.x, current.y - landmark.y) <= 2.0 else { return }
+        guard hypot(current.x - origin.x, current.y - origin.y) > 0.5 else { return }
+        CGWarpMouseCursorPosition(origin)
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
+    private func hideSystemPointer() {
+        CGDisplayHideCursor(CGMainDisplayID())
+    }
+
+    private func showSystemPointer() {
+        CGDisplayShowCursor(CGMainDisplayID())
+    }
+
+    /// Drags without relocating the user's real pointer: the system pointer is
+    /// hidden while synthetic drag events walk the path, then warped back.
     private func postDrag(
         from: CGPoint,
         to: CGPoint,
@@ -564,8 +645,13 @@ public final class ActionExecutor: @unchecked Sendable {
         epoch: Int
     ) throws {
         try checkCancelled(epoch)
-        postMouse(.mouseMoved, at: from, button: .left, clicks: 0)
-        usleep(15_000)
+        let origin = CGEvent(source: nil)?.location
+        hideSystemPointer()
+        defer {
+            if let origin { restorePointerIfUnmoved(to: origin, expectedAt: to) }
+            showSystemPointer()
+        }
+
         postMouse(button.downType, at: from, button: button, clicks: 1)
         var buttonIsDown = true
         defer {
