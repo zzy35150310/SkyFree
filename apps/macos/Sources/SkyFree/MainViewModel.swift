@@ -119,7 +119,8 @@ final class MainViewModel: ObservableObject {
         // is the one that captures the screen and sends input events, so its
         // TCC identity is what must be granted in System Settings.
         Task { [weak self] in
-            let snapshot = try? await self?.client.fetchPermissions(request: false)
+            // request: true makes macOS register SkyFree in the TCC lists (one prompt per launch).
+            let snapshot = try? await self?.client.fetchPermissions(request: true)
             await MainActor.run {
                 guard let self else { return }
                 if let snapshot {
