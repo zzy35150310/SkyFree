@@ -42,9 +42,12 @@ def run_eval(checkpoint: str | Path, data_dir: str | Path, split: str = "val",
     device = select_device(device_pref)
     model, meta = load_checkpoint(checkpoint, map_location="cpu")
     model = model.to(device)
-    ds = FIMDataset(data_dir, split, max_samples=max_samples)
-    if len(ds) == 0:
+    dirs = [d.strip() for d in str(data_dir).split(",") if d.strip()]
+    sets = [FIMDataset(d, split, max_samples=max_samples) for d in dirs]
+    sets = [s for s in sets if len(s) > 0]
+    if not sets:
         raise ValueError(f"no samples for split={split!r} in {data_dir}")
+    ds = sets[0] if len(sets) == 1 else torch.utils.data.ConcatDataset(sets)
     loader = DataLoader(ds, batch_size=batch_size, shuffle=False, num_workers=0)
     metrics = evaluate(model, loader, device, criterion=False)
     cms = {

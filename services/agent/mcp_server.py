@@ -6,6 +6,7 @@ dependency: talks directly to the native ``thunder-agentd`` daemon.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import subprocess
@@ -275,6 +276,19 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "fim_predict",
+        "description": "Capture the current screen and run the local FIM Predictor 1.0 model (future 1s UI change prediction: change_type/component/intent/time_to_change/confidence). Captures `frames` screenshots (max 16) spaced by interval_ms to build the 8-frame history; pass frames=8 for a full history. Runs fully on-device; shadow/reference only, never executes actions.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "frames": {"type": "integer", "default": 1, "description": "Total screenshots to capture (8 gives a full history window)."},
+                "interval_ms": {"type": "integer", "default": 0, "description": "Delay between captures in milliseconds."},
+                "dt": {"type": "number", "default": 1.0, "description": "Prediction horizon in seconds."},
+                "checkpoint": {"type": "string", "description": "Optional predictor checkpoint path."},
+            },
+        },
+    },
+    {
         "name": "video_info",
         "description": "Probe a local video file (duration, width, height, fps, audio) with ffprobe.",
         "inputSchema": {
@@ -302,6 +316,7 @@ def _text_content(text: str) -> dict[str, Any]:
 class MCPServer:
     def __init__(self, client: DaemonClient | None = None) -> None:
         self.client = client or DaemonClient()
+        self.predictor: Any = None
 
     def handle(self, message: dict[str, Any]) -> dict[str, Any] | None:
         method = message.get("method")
@@ -373,6 +388,39 @@ class MCPServer:
             ms = int(args.get("ms", 200))
             time.sleep(max(0, ms) / 1000.0)
             return {"content": [_text_content(f"waited {ms}ms")]}
+        if name == "fim_predict":
+            from PIL import Image
+            from runtime.fim_predictor_runtime import FuturePredictor
+
+            if self.predictor is None:
+                self.predictor = FuturePredictor(checkpoint=args.get("checkpoint") or None)
+            frames = max(1, min(16, int(args.get("frames", 1) or 1)))
+            interval_ms = max(0, min(2000, int(args.get("interval_ms", 0) or 0)))
+            dt = float(args.get("dt", 1.0))
+            result: dict[str, Any] | None = None
+            meta: dict[str, Any] = {}
+            for i in range(frames):
+                if i and interval_ms:
+                    time.sleep(interval_ms / 1000.0)
+                data = self.client.request("capture", {"format": "png", "include_cursor": False})
+                meta = {k: v for k, v in data.items() if k != "base64"}
+                b64 = data.get("base64")
+                if not b64 and data.get("path"):
+                    b64 = base64.b64encode(Path(data["path"]).read_bytes()).decode("ascii")
+                if not b64:
+                    return {"content": [_text_content("error: capture returned no image")], "isError": True}
+                image = Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGB")
+                result = self.predictor.observe(image, dt=dt)
+            payload = {
+                "frames_captured": frames,
+                "interval_ms": interval_ms,
+                "screen": meta,
+                "result": result,
+            }
+            return {
+                "content": [_text_content(json.dumps(payload, ensure_ascii=False))],
+                "isError": bool(result and result.get("error")),
+            }
         if name == "video_info":
             from services.agent.skills.video_edit import ffprobe_metadata
             meta = ffprobe_metadata(str(args["path"]))
@@ -438,6 +486,16 @@ class MCPServer:
             return {"type": "ax_set_value", "element_id": args["element_id"], "text": args["text"]}
         raise ValueError(f"unknown tool: {name}")
 
+    def close(self) -> None:
+        if self.predictor is not None:
+            try:
+                self.predictor.close()
+            except Exception:
+                pass
+            self.predictor = None
+        if self.client is not None:
+            self.client.close()
+
 
 def serve(server: MCPServer | None = None) -> int:
     srv = server or MCPServer()
@@ -453,8 +511,7 @@ def serve(server: MCPServer | None = None) -> int:
         if response is not None:
             sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
             sys.stdout.flush()
-    if srv.client:
-        srv.client.close()
+    srv.close()
     return 0
 
 

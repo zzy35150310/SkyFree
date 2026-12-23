@@ -12,6 +12,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -26,6 +27,13 @@ from services.agent.adapters.macos_exec import (  # noqa: E402
 from services.agent.orchestrator import Budget  # noqa: E402
 from services.agent.overlay import OverlayClient  # noqa: E402
 from runtime.video_stream import ContinuousVideoStream  # noqa: E402
+from runtime.fim_ondemand import (  # noqa: E402
+    AXSnapshotHook,
+    OnDemandFIM,
+    OnDemandVideoAdapter,
+    ScreenCaptureHook,
+)
+from runtime.fim_predictor_runtime import FuturePredictor  # noqa: E402
 from services.agent.real_loop import (  # noqa: E402
     DeepSeekPlanner,
     DeepSeekPlannerUnavailable,
@@ -209,7 +217,10 @@ def _print_event_impl(event: dict, state: dict) -> None:
             flush=True,
         )
         if video.get("summary"):
-            print(f"[video] {video.get('summary')}", flush=True)
+            tag = "fim" if video.get("on_demand") else "video"
+            print(f"[{tag}] {video.get('summary')}", flush=True)
+            if video.get("future"):
+                print(f"[predictor] {video.get('future')}", flush=True)
         if payload.get("screenshot_error"):
             print("[notice] 截图不可用，已切换为仅界面元素(AX)模式", flush=True)
     elif etype == "plan":
@@ -255,7 +266,13 @@ async def run_task(
     run_id: str | None = None,
     binary: str | Path | None = None,
     use_overlay: bool = True,
-    use_video: bool = True,
+    use_video: bool = False,
+    use_fim: bool = True,
+    fim: Any = None,
+    fim_checkpoint: str | Path | None = None,
+    use_predictor: bool = True,
+    predictor: Any = None,
+    predictor_checkpoint: str | Path | None = None,
     video_fps: float = 2.0,
     video_window_s: float = 6.0,
     use_subagents: bool = True,
@@ -294,6 +311,9 @@ async def run_task(
 
     overlay: OverlayClient | None = None
     video_stream: ContinuousVideoStream | None = None
+    fim_engine: OnDemandFIM | None = None
+    fim_adapter: OnDemandVideoAdapter | None = None
+    future_predictor: Any = None
 
     def _on_planner_event(kind: str, data: dict) -> None:
         if kind == "subagent":
@@ -333,21 +353,45 @@ async def run_task(
                 overlay = None
         action_backend = MacOSActionBackend(client=client, permission_cache_s=0)
         screen_backend = MacOSScreenBackend(client=client)
+        observer_screen: Any = screen_backend
+        observer_ax: Any = client
+        video_obj: Any = None
         if use_video:
-            # 小模型层：后台连续采样屏幕 → 帧差分 + 本地意图标签 → 压缩成时间线+抽帧条给大模型
+            # 旧的常驻连续视频流（默认关闭）：后台线程一直截屏 + 一直算，长时间跑会很卡；
+            # 需要时用 --video-stream 显式打开。
             video_stream = ContinuousVideoStream(
                 screen_backend, fps=video_fps, window_s=video_window_s
             )
             video_stream.start()
-            # 预热：让连续视频小模型先攒几帧，第一次观察就有时间线可看
             if video_fps > 0:
                 await asyncio.sleep(min(2.0, max(0.4, 2.0 / video_fps)))
+            video_obj = video_stream
+        elif use_fim:
+            # 按需 FIM（默认）：不常驻、无后台线程、不额外截屏。
+            # 每次观察时只拿刚截好的这张图跟上一张做一次很小的差分，有变化才裁一小片 128x128
+            # 跑一次模型；画面没变化就跳过推理。模型首次需要时才懒加载。
+            fim_engine = OnDemandFIM(fim=fim, checkpoint=fim_checkpoint)
+            screen_hook = ScreenCaptureHook(screen_backend)
+            ax_hook = AXSnapshotHook(client)
+            observer_screen = screen_hook
+            observer_ax = ax_hook
+            if use_predictor:
+                future_predictor = predictor or FuturePredictor(
+                    checkpoint=predictor_checkpoint
+                )
+            fim_adapter = OnDemandVideoAdapter(
+                fim_engine,
+                lambda: screen_hook.image,
+                lambda: ax_hook.snapshot,
+                predictor=future_predictor,
+            )
+            video_obj = fim_adapter
         observer = RealObserver(
-            screen_backend,
-            ax_client=client,
+            observer_screen,
+            ax_client=observer_ax,
             screenshot_dir=shots_dir,
             include_base64=True,
-            video=video_stream,
+            video=video_obj,
         )
         loop = RealLoop(
             observer=observer,
@@ -369,6 +413,11 @@ async def run_task(
         if video_stream is not None:
             try:
                 video_stream.stop()
+            except Exception:
+                pass
+        if fim_adapter is not None:
+            try:
+                fim_adapter.close()
             except Exception:
                 pass
         try:
@@ -393,7 +442,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-id", default=None)
     parser.add_argument("--binary", default=None)
     parser.add_argument("--no-overlay", action="store_true")
-    parser.add_argument("--no-video", action="store_true", help="关闭连续视频小模型预处理")
+    parser.add_argument("--no-video", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--video-stream", action="store_true",
+                        help="开启旧的常驻连续视频流（默认关闭；现在默认用按需 FIM 局部小片分析）")
+    parser.add_argument("--no-fim", action="store_true", help="关闭按需 FIM 局部小片分析")
+    parser.add_argument("--fim-checkpoint", default=None, help="FIM checkpoint 路径（默认 training/checkpoints/fim.pt）")
+    parser.add_argument("--no-predictor", action="store_true",
+                        help="关闭 FIM Predictor 1.0 未来 1 秒变化预测（默认开启，仅作影子参考）")
+    parser.add_argument("--predictor-checkpoint", default=None,
+                        help="FIM Predictor checkpoint 路径（默认 training/outputs/predictor/fim_predictor_1.0_proto.pt）")
     parser.add_argument("--video-fps", type=float, default=2.0)
     parser.add_argument("--video-window", type=float, default=6.0)
     parser.add_argument("--no-subagents", action="store_true", help="关闭并行子智能体团队")
@@ -410,7 +467,11 @@ def main(argv: list[str] | None = None) -> int:
             run_id=args.run_id,
             binary=args.binary,
             use_overlay=not args.no_overlay,
-            use_video=not args.no_video,
+            use_video=bool(args.video_stream) and not bool(args.no_video),
+            use_fim=not args.no_fim,
+            fim_checkpoint=args.fim_checkpoint,
+            use_predictor=not args.no_predictor,
+            predictor_checkpoint=args.predictor_checkpoint,
             video_fps=args.video_fps,
             video_window_s=args.video_window,
             use_subagents=not args.no_subagents,

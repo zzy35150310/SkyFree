@@ -63,6 +63,19 @@ uv run python scripts/mcp_server.py
 }
 ```
 
+## 本机未来预测工具（FIM Predictor 1.0）
+
+除桌面控制工具外，MCP 还暴露 `fim_predict`：对当前屏幕连续抓取 `frames` 张截图（建议 8 张，间隔 `interval_ms`），在本地运行 `training/outputs/predictor/fim_predictor_1.0_proto.pt`，返回未来 1 秒的界面变化预测（`change_type` / `component` / `intent` / `time_to_change` / `confidence`），不联网、不执行任何动作，仅作影子参考。
+
+```bash
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fim_predict","arguments":{"frames":8,"interval_ms":120}}}' \
+  | uv run python scripts/mcp_server.py
+```
+
+说明：当前模型只在 synthetic 合成数据上训练（验证集 joint 0.659），真实屏幕预测结果只用于观察调试，不代表真实世界准确率。
+
 ## 手动验证
 
 ```bash

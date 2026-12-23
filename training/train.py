@@ -32,15 +32,15 @@ TASK_LOSS_WEIGHTS = {"change_type": 1.0, "component": 1.0, "intent": 1.5}
 CONF_LOSS_WEIGHT = 0.2
 
 
-def compute_loss(out: dict[str, torch.Tensor], batch: dict[str, torch.Tensor]
-                 ) -> tuple[torch.Tensor, dict[str, float]]:
+def compute_loss(out: dict[str, torch.Tensor], batch: dict[str, torch.Tensor],
+                 label_smoothing: float = 0.05) -> tuple[torch.Tensor, dict[str, float]]:
     total = torch.zeros((), device=out["intent"].device)
     parts: dict[str, float] = {}
     correct = torch.ones_like(batch["intent"], dtype=torch.bool)
     for task in TASKS:
         logits = out[task]
         target = batch[task]
-        loss = F.cross_entropy(logits, target)
+        loss = F.cross_entropy(logits, target, label_smoothing=label_smoothing)
         total = total + TASK_LOSS_WEIGHTS[task] * loss
         parts[f"loss_{task}"] = float(loss.detach().item())
         correct &= logits.argmax(-1).eq(target)
@@ -53,14 +53,15 @@ def compute_loss(out: dict[str, torch.Tensor], batch: dict[str, torch.Tensor]
 
 
 def train_step(model: FIMModel, optimizer: torch.optim.Optimizer,
-               batch: dict[str, torch.Tensor], device: torch.device) -> dict[str, float]:
+               batch: dict[str, torch.Tensor], device: torch.device,
+               label_smoothing: float = 0.05) -> dict[str, float]:
     model.train()
     frame = batch["frame"].to(device)
     temporal = batch["temporal"].to(device)
     ax = batch["ax"].to(device)
     targets = {t: batch[t].to(device) for t in TASKS}
     out = model(frame, temporal, ax)
-    loss, parts = compute_loss(out, targets)
+    loss, parts = compute_loss(out, targets, label_smoothing=label_smoothing)
     optimizer.zero_grad(set_to_none=True)
     loss.backward()
     optimizer.step()
@@ -188,6 +189,17 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
     n_params = count_parameters(model)
     print(f"[model] FIM params={n_params:,} device={device}")
 
+    # EMA（指数滑动平均）：更稳、更抗过拟合，权重烘焙校准更好
+    ema_decay = float(getattr(args, "ema_decay", 0.995) or 0.0)
+    ema_model: FIMModel | None = None
+    if ema_decay > 0.0:
+        ema_model = FIMModel().to(device)
+        ema_model.load_state_dict(model.state_dict())
+        for p_ in ema_model.parameters():
+            p_.requires_grad_(False)
+        ema_model.eval()
+    ema_steps = 0
+
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(args.epochs, 1))
 
@@ -204,13 +216,27 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         loss_sums: dict[str, float] = {}
         n_batches = 0
         for batch in train_loader:
-            parts = train_step(model, optimizer, batch, device)
+            parts = train_step(model, optimizer, batch, device,
+                               label_smoothing=float(getattr(args, "label_smoothing", 0.05)))
             for k, v in parts.items():
                 loss_sums[k] = loss_sums.get(k, 0.0) + v
             n_batches += 1
+            if ema_model is not None:
+                ema_steps += 1
+                decay = min(ema_decay, (1.0 + ema_steps) / (10.0 + ema_steps))
+                with torch.no_grad():
+                    for pe, p_ in zip(ema_model.parameters(), model.parameters()):
+                        pe.mul_(decay).add_(p_, alpha=1.0 - decay)
+                    for be, b_ in zip(ema_model.buffers(), model.buffers()):
+                        be.copy_(b_)
         scheduler.step()
         train_metrics = {k: v / max(n_batches, 1) for k, v in loss_sums.items()}
-        val_metrics = evaluate(model, val_loader, device)
+        eval_model = ema_model if ema_model is not None else model
+        val_metrics = evaluate(eval_model, val_loader, device)
+        if ema_model is not None:
+            raw_val = evaluate(model, val_loader, device)
+            train_metrics["raw_joint_acc"] = raw_val.get("joint_acc", 0.0)
+            train_metrics["raw_loss_total"] = raw_val.get("val_loss", 0.0)
         epoch_time = time.time() - t0
         row = {"epoch": epoch, "train": train_metrics, "val": val_metrics,
                "seconds": round(epoch_time, 2), "lr": optimizer.param_groups[0]["lr"]}
@@ -227,11 +253,13 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             best_score = score
             best_metrics = val_metrics
             best_epoch = epoch
-            save_checkpoint(out_path, model, {
+            save_checkpoint(out_path, eval_model, {
                 "epoch": epoch,
                 "metrics": val_metrics,
                 "args": vars(args),
                 "params": n_params,
+                "ema": ema_model is not None,
+                "arch": "fim_v2_res_se_motion",
             })
 
     total_time = time.time() - t_start
@@ -259,7 +287,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--n-val", type=int, default=200)
     p.add_argument("--data-seed", type=int, default=42)
     p.add_argument("--chinese", action="store_true")
-    p.add_argument("--epochs", type=int, default=12)
+    p.add_argument("--epochs", type=int, default=16)
+    p.add_argument("--label-smoothing", type=float, default=0.05)
+    p.add_argument("--ema-decay", type=float, default=0.995, help="EMA decay (0 disables)")
     p.add_argument("--batch-size", type=int, default=64)
     p.add_argument("--lr", type=float, default=4e-3)
     p.add_argument("--weight-decay", type=float, default=1e-4)

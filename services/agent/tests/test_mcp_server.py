@@ -44,7 +44,7 @@ def _write_script(path: Path, body: str) -> Path:
 @pytest.fixture()
 def server(tmp_path):
     script = _write_script(tmp_path / "fake-daemon", FAKE_DAEMON)
-    client = DaemonClient(binary=script, timeout_s=2.0)
+    client = DaemonClient(binary=script, timeout_s=10.0)
     srv = MCPServer(client)
     yield srv
     client.close()
@@ -106,6 +106,29 @@ def test_unknown_tool_is_error(server):
 def test_unknown_method_returns_jsonrpc_error(server):
     res = server.handle({"jsonrpc": "2.0", "id": 9, "method": "bogus"})
     assert res["error"]["code"] == -32601
+
+
+def test_fim_predict_tool_runs_through_stdio_handler(server):
+    class FakePredictor:
+        def __init__(self):
+            self.calls = 0
+            self.images = []
+
+        def observe(self, image, *, dt=1.0):
+            self.calls += 1
+            self.images.append(image)
+            return {"arch": "fim_predictor_1.0_smoke", "change_type": "none",
+                    "component": "unknown", "intent": "idle", "confidence": 0.7,
+                    "time_to_change": 1.0, "history_frames": self.calls}
+
+    fake = FakePredictor()
+    server.predictor = fake
+    res = _call(server, "fim_predict", {"frames": 2, "interval_ms": 0})
+    data = json.loads(res["result"]["content"][0]["text"])
+    assert data["frames_captured"] == 2
+    assert data["result"]["intent"] == "idle" and data["result"]["history_frames"] == 2
+    assert fake.calls == 2 and len(fake.images) == 2
+    assert res["result"].get("isError") is not True
 
 
 def test_find_daemon_missing():

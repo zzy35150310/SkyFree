@@ -217,8 +217,67 @@ def _c(v) -> tuple[int, ...]:
     return tuple(int(x) for x in v)
 
 
-def _render_scene(scene: dict[str, Any], chinese: bool = False) -> Image.Image:
-    img = Image.new("RGB", (FULL_W, FULL_H), _c(scene["bg"]))
+_BG_POOL_CACHE: dict[str, list[Image.Image]] = {}
+
+
+def load_real_backgrounds(dir_path: str | Path | None, max_n: int = 80) -> list[Image.Image]:
+    """Load real desktop screenshots as composite backgrounds (downscaled to width 480, cached)."""
+    if not dir_path:
+        return []
+    root = Path(dir_path).expanduser()
+    key = str(root.resolve()) + f"|{max_n}"
+    if key in _BG_POOL_CACHE:
+        return _BG_POOL_CACHE[key]
+    pool: list[Image.Image] = []
+    if root.is_dir():
+        files = sorted(p for p in root.iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg"))
+        if files:
+            step = max(1, len(files) // max_n)
+            for fp in files[::step][:max_n]:
+                try:
+                    im = Image.open(fp).convert("RGB")
+                    w, h = im.size
+                    if w > 480:
+                        im = im.resize((480, max(1, int(round(h * 480.0 / w)))), Image.BILINEAR)
+                    pool.append(im)
+                except Exception:
+                    continue
+    _BG_POOL_CACHE[key] = pool
+    return pool
+
+
+def _sample_background(pool: list[Image.Image], seed: int) -> Image.Image:
+    """Deterministically pick a sub-crop of a real screenshot sized to the 4:3 synth canvas."""
+    brng = random.Random(seed * 7919 + 17)
+    base = pool[brng.randrange(len(pool))]
+    w0, h0 = base.size
+    aspect = FULL_W / float(FULL_H)
+    frac = brng.uniform(0.55, 1.0)
+    cw = max(64, int(w0 * frac))
+    ch = max(48, int(round(cw / aspect)))
+    if ch > h0:
+        ch = h0
+        cw = min(w0, max(64, int(round(ch * aspect))))
+    x0 = brng.randint(0, max(0, w0 - cw))
+    y0 = brng.randint(0, max(0, h0 - ch))
+    bg = base.crop((x0, y0, x0 + cw, y0 + ch))
+    if brng.random() < 0.5:
+        bg = bg.transpose(Image.FLIP_LEFT_RIGHT)
+    try:
+        from PIL import ImageEnhance
+        bg = ImageEnhance.Brightness(bg).enhance(brng.uniform(0.86, 1.12))
+        bg = ImageEnhance.Contrast(bg).enhance(brng.uniform(0.88, 1.12))
+    except Exception:
+        pass
+    return bg
+
+
+def _render_scene(scene: dict[str, Any], chinese: bool = False,
+                  bg_image: Image.Image | None = None) -> Image.Image:
+    if bg_image is not None:
+        img = bg_image.convert("RGB").resize((FULL_W, FULL_H), Image.BILINEAR).copy()
+    else:
+        img = Image.new("RGB", (FULL_W, FULL_H), _c(scene["bg"]))
     draw = ImageDraw.Draw(img)
     fg, panel_fg = _text_colors(scene)
     font = _get_font(chinese, 11)
@@ -391,7 +450,8 @@ def _copy_scene(scene: dict[str, Any]) -> dict[str, Any]:
     return json.loads(json.dumps(scene))
 
 
-def _build_sample(rng: random.Random, scenario: str, chinese: bool) -> dict[str, Any]:
+def _build_sample(rng: random.Random, scenario: str, chinese: bool,
+                 bg_image: Image.Image | None = None) -> dict[str, Any]:
     """Return {frames: [9 PIL images], after_ax: dict, crop_center: (x,y), meta}."""
     frames: list[Image.Image] = []
     ax = empty_ax()
@@ -425,12 +485,12 @@ def _build_sample(rng: random.Random, scenario: str, chinese: bool) -> dict[str,
                     sp2 = list(after_scene_local_anim["spinner"])
                     sp2[3] = t / SEQ_LEN
                     after_scene_local_anim["spinner"] = tuple(sp2)
-                out_frames.append(_render_scene(sc, chinese))
+                out_frames.append(_render_scene(sc, chinese, bg_image))
                 if t == SEQ_LEN - 1:
-                    out_frames[-1] = _render_scene(after_scene_local_anim, chinese)
+                    out_frames[-1] = _render_scene(after_scene_local_anim, chinese, bg_image)
                 continue
-            out_frames.append(_render_scene(sc, chinese))
-        out_frames.append(_render_scene(after, chinese))
+            out_frames.append(_render_scene(sc, chinese, bg_image))
+        out_frames.append(_render_scene(after, chinese, bg_image))
         return {"frames": out_frames, "after_ax": after_ax, "box": box,
                 "before_ax": before_ax}
 
@@ -746,12 +806,20 @@ SCENARIOS = [
 
 
 def generate_sample(seed: int, scenario: str | None = None,
-                    chinese: bool = False) -> dict[str, Any]:
-    """Generate one deterministic sample (PIL frame crop, temporal stack, ax, labels)."""
+                    chinese: bool = False, real_bg_dir: str | Path | None = None,
+                    bg_pool: list[Image.Image] | None = None) -> dict[str, Any]:
+    """Generate one deterministic sample (PIL frame crop, temporal stack, ax, labels).
+
+    If ``bg_pool`` (or ``real_bg_dir``) is given, synthetic widgets are composited
+    onto a real desktop screenshot crop instead of a flat colour background, so the
+    model sees realistic textures/text/clutter while labels stay exact.
+    """
     rng = random.Random(seed)
     if scenario is None:
         scenario = rng.choice(SCENARIOS)
-    raw = _build_sample(rng, scenario, chinese)
+    pool = bg_pool if bg_pool is not None else (load_real_backgrounds(real_bg_dir) if real_bg_dir else [])
+    bg_image = _sample_background(pool, seed) if pool else None
+    raw = _build_sample(rng, scenario, chinese, bg_image=bg_image)
     box = raw["box"]
     frames: list[Image.Image] = raw["frames"]
     # frames has SEQ_LEN+1 entries: first SEQ_LEN are history, last is current.
@@ -776,7 +844,8 @@ def generate_sample(seed: int, scenario: str | None = None,
             "intent": INTENT_TO_IDX[labels["intent"]],
         },
         "ax_raw": raw["after_ax"],
-        "meta": {"scenario": raw["meta"]["scenario"], "seed": seed},
+        "meta": {"scenario": raw["meta"]["scenario"], "seed": seed,
+                 "bg": "real" if bg_image is not None else "synth"},
     }
 
 
@@ -793,7 +862,9 @@ def _balanced_scenario_list(rng: random.Random, n: int) -> list[str]:
 
 def generate_dataset(out_dir: str | Path, n_train: int = 800, n_val: int = 200,
                      seed: int = 42, chinese: bool = False,
-                     overwrite: bool = False) -> dict[str, Any]:
+                     overwrite: bool = False,
+                     real_bg_dir: str | Path | None = None,
+                     real_ratio: float = 0.0, max_bg: int = 80) -> dict[str, Any]:
     """Generate a reproducible synthetic dataset on disk.
 
     Writes:
@@ -838,12 +909,17 @@ def generate_dataset(out_dir: str | Path, n_train: int = 800, n_val: int = 200,
     for sc in sc_names:
         val_indices.update(per_scenario[sc][:quotas[sc]])
 
+    real_pool = load_real_backgrounds(real_bg_dir, max_bg) if (real_bg_dir and real_ratio > 0) else []
+    mix_rng = random.Random(seed * 131 + 7)
+    use_real = [bool(real_pool) and (mix_rng.random() < float(real_ratio)) for _ in range(total)]
+
     records = []
     hasher = hashlib.sha256()
     for i, sc in enumerate(scenarios):
         split = "val" if i in val_indices else "train"
         sample_seed = seed * 1_000_003 + i
-        s = generate_sample(sample_seed, scenario=sc, chinese=chinese)
+        s = generate_sample(sample_seed, scenario=sc, chinese=chinese,
+                            bg_pool=(real_pool if use_real[i] else []))
         sid = f"{split}_{i:06d}"
         img_rel = f"images/{sid}.png"
         seq_rel = f"seq/{sid}.npy"
@@ -885,6 +961,9 @@ def generate_dataset(out_dir: str | Path, n_train: int = 800, n_val: int = 200,
             "intent": INTENTS,
         },
         "scenarios": SCENARIOS,
+        "real_bg_dir": str(real_bg_dir) if real_bg_dir else None,
+        "real_ratio": float(real_ratio) if real_pool else 0.0,
+        "real_count": int(sum(use_real)),
         "content_sha256": hasher.hexdigest(),
     }
     (out_path / "manifest.json").write_text(

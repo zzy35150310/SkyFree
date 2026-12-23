@@ -122,7 +122,7 @@ printf '%s\n' \
 
 ---
 
-## 4. 工具列表（13 个）
+## 4. 工具列表（14 个）
 
 | 工具 | 参数 | 说明 |
 |---|---|---|
@@ -139,6 +139,7 @@ printf '%s\n' \
 | `ax_press` | `element_id` | 触发 AXPress（element_id 来自 ax_snapshot） |
 | `ax_set_value` | `element_id`, `text` | 设置 AX 元素的值 |
 | `wait` | `ms?`(默认200) | 等待毫秒 |
+| `fim_predict` | `frames?`(默认1，建议8), `interval_ms?`, `dt?`, `checkpoint?` | 本地 FIM Predictor 1.0 未来 1 秒界面变化预测（影子参考，不执行动作） |
 
 ### 返回格式
 

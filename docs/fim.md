@@ -1,8 +1,10 @@
 # 本地帧意图模型 FIM（Frame Intent Model）
 
-FIM 是运行在本机的小型多任务视觉模型：输入 24fps 屏幕变化区裁剪帧、最近 8 帧时序与 AX（Accessibility）摘要特征，直接输出固定短码意图（不做自然语言长思考），用于桌面 Agent 的极低延迟动作码本。
+FIM 是运行在本机的小型多任务视觉模型：输入屏幕变化区裁剪帧、最近 8 帧时序与 AX（Accessibility）摘要特征，直接输出固定短码意图（不做自然语言长思考），用于桌面 Agent 的极低延迟动作码本。
 
-## 1. 输出空间
+> **v2 改造（2026-12-20）**：模型换成 残差 + SE + 显式运动差分 架构；训练数据改为「合成 + 真实截图背景合成」混合；运行时默认改为**按需离线推理**（不再常驻 2fps 截屏+持续推理）。
+
+## 1. 输出空间（不变）
 
 | 任务 | 类别 |
 | --- | --- |
@@ -11,113 +13,105 @@ FIM 是运行在本机的小型多任务视觉模型：输入 24fps 屏幕变化
 | `intent` (8) | idle / type / click / scroll / wait / confirm / dismiss / navigate |
 | `confidence` | 0~1 标量：`0.5 * sigmoid(conf_logit) + 0.5 * mean(max softmax prob)` |
 
-## 2. 输入表示
+对外接口不变：`FIMModel.forward(frame, temporal, ax)` / `predict(...)`，checkpoint 里记录 `arch="fim_v2_res_se_motion"`。
 
-- **frame**：`3 x 128 x 128` RGB，变化区（diff bbox 中心）裁剪，归一化 `(x/255 - 0.5) / 0.5`。
-- **temporal**：`8 x 64 x 64` 灰度，同一裁剪区域的前 8 帧（24fps 约 333ms 历史），归一化同上。
-- **ax**：48 维向量（见 `training/synth.py` 的 `AX_LAYOUT`）：
-  - 组件出现 one-hot (9)、组件计数/4 (9)
-  - focused、focused_is_text、文本长度/64、text_changed
-  - modal_present、loading_present、scroll_offset/200、selection_present
-  - cursor_in_crop、cursor_x、cursor_y（裁剪区内归一化）
-  - n_nodes/32、backdrop_dim、focus_ring、anim_phase、search_len/64、menu_open、time_since_action/1000、click_count/4
+## 2. 输入表示（不变）
 
-## 3. 模型结构
+- **frame**：`3 x 128 x 128` RGB，变化区裁剪，归一化 `(x/255 - 0.5) / 0.5`。
+- **temporal**：`8 x 64 x 64` 灰度，同一裁剪区域的历史帧，归一化同上。
+- **ax**：48 维向量（见 `training/synth.py` 的 `AX_LAYOUT`）：组件出现/计数、focused、文本长度/是否变化、modal/loading/scroll/selection、光标、节点数、菜单等。
+  - 运行时由 `runtime/fim_ondemand.py:ax_features_from_snapshot()` 从 daemon 的 `ax_snapshot` 近似映射到同一 48 维布局。
 
-`training/model.py` 中 `FIMModel`，共 **130,459** 参数（远小于 5M 预算）：
+## 3. 模型结构（v2 改造，`training/model.py`）
+
+**609,747 参数**（仍远小于 5M 预算），全静态算子（Conv/BN/ReLU/Linear/LayerNorm/AdaptiveAvgPool/interpolate），TorchScript 与 ONNX 可直接导出且数值一致：
 
 ```
-frame (3x128x128) ──► 4x Conv-BN-ReLU (3→16→32→48→64, stride 2) ──► GAP(2x2) ──► 256
-temporal (8x64x64) ─► 3x Conv-BN-ReLU (8→16→32→32, stride 2) ────► GAP(2x2) ──► 128
-ax (48) ────────────► MLP 48→64→64 ──────────────────────────────────────────► 64
-                                    concat(448) → Linear 128 + ReLU + Dropout(0.1)
-        ├─ change_head     Linear 128→9
-        ├─ component_head  Linear 128→9
-        ├─ intent_head     Linear 128→8
-        └─ confidence_head Linear 128→1
+frame (B,3,128,128) ─┐   motion = frame − upsample(temporal[-1])   ← 模型内部算，对外接口不变
+                     ├─► 6ch frame_encoder: Conv(6→32,s2) → ResBlock(32→48) → ResBlock(48→72)
+                     │                     → ResBlock(72→104) → GAP(2) → 416
+                     │     每个 ResBlock = Conv3-BN-ReLU-Conv3-BN + SE(通道注意力) + 1x1 投影 shortcut
+temporal (B,8,64,64) ─┴─► + 通道差 temporal[-1]−temporal[0] → 9ch temporal_encoder:
+                            Conv(9→24,s2) → ResBlock(24→40) → ResBlock(40→56) → GAP(2) → 224
+ax (B,48) ──────────────► MLP 48→96→96 → 96
+                concat(416+224+96=736) → Linear 224 + LayerNorm + ReLU + Dropout(0.15) → Linear 192 + ReLU
+                     ├─ change_head     Linear 192→9
+                     ├─ component_head  Linear 192→9
+                     ├─ intent_head     Linear 192→8
+                     └─ confidence_head Linear 192→1
 ```
 
-- 推理输出：`predict()` 返回三个 argmax 短码、各类概率与 confidence。
-- 导出：`training/export.py` 产出权重副本 `.pt`、TorchScript `.pt` 与 ONNX（`opset 17`，动态 batch），附 `export_manifest.json`。MLX 未采用（当前环境优先 PyTorch CPU/MPS，已满足 <30ms 目标）。
+相对 v1 的改动：① 显式运动差分输入（frame−prev）；② 时序加首尾差通道；③ 残差 + SE；④ LayerNorm 融合层。
 
-## 4. 合成数据（`training/synth.py`）
+## 4. 数据（v2 改造，`training/synth.py`）
 
-18 个场景模板覆盖全部 9 个 change_type、9 个 component、8 个 intent：
+保留原 18 个场景模板与全部标签/确定性逻辑，新增**真实截图背景合成**：
 
-- 基础场景：随机背景（亮/暗）、随机干扰控件（button/item/link/canvas）。
-- 动作场景：idle、wait_loading（spinner）、type_textfield/searchbox、click_button/textfield/link/item/menu、selection_link、scroll_canvas/menu/item、confirm_dialog、dismiss_dialog/menu、navigate_canvas。
-- 每样本渲染 9 帧（前 8 帧为历史，最后一帧为变化后），在 256x192 全画幅上围绕目标控件裁剪 128x128，前 8 帧缩成 64x64 灰度栈。
-- 可复现：样本种子 = `seed * 1_000_003 + index`，同一 seed 产出的 `content_sha256` 完全一致。
-- 中文文本可选：`--chinese`，若系统存在 PingFang/STHeiti/Noto CJK 字体则渲染中文，否则回退英文。
-- 产物：`images/*.png`、`seq/*.npy`、`labels.jsonl`、`manifest.json`（默认 800 train / 200 val 约 40MB、8 秒内生成）。
+```python
+generate_sample(seed, scenario, chinese=False, real_bg_dir=None, bg_pool=None)
+generate_dataset(out_dir, n_train, n_val, seed, chinese, overwrite,
+                 real_bg_dir=None, real_ratio=0.45, max_bg=80)
+```
 
-## 5. 真实数据来源与打标流程
+- `real_bg_dir` 指向真实桌面截图目录（本机用 `logs/general/screenshots/*.png`，共 138 张真实任务截屏；取最多 `max_bg` 张，下采样到宽 480 缓存）。
+- 每个使用真实背景的样本：按种子确定性随机裁一块 4:3 区域、随机镜像、亮度/对比度轻微抖动 → 把合成了控件/对话框/页面变化的 9 帧画在真实背景上；标签仍由场景模板精确给出。
+- `manifest.json` 记录 `real_bg_dir / real_ratio / real_count`；`meta.bg = "real" | "synth"`。
+- 训练集（本次实际生成）：`data/mix_en`（英文 3000 train/500 val，real_ratio 0.45）+ `data/mix_zh`（中文 2400 train/500 val，real_ratio 0.45，STHeiti 中文字体）= **5400 train / 1000 val**；`data/hard_val`（全真实背景 500 张，独立种子，用作困难验证）；`data/val_synth`（纯合成 400 张）。共 ~350MB（gitignore）。
 
-### 5.1 采集（macOS 24fps）
-
-1. **录屏**：`ScreenCaptureKit` 以 24fps 抓主屏（或活动窗口）帧，保留最近 8 帧环形缓冲；帧以 H.264 低码率或按需 PNG 落盘。
-2. **帧差分与裁剪**：与 runtime 一致，对相邻帧做灰度/降采样差分，取变化 bbox 外扩 16px，中心裁剪 128x128；同时保存前 8 帧同区域 64x64 灰度栈。
-3. **AX 摘要**：每帧同步抓取 `AXUIElement` 树（或每 2~3 帧一次），只保留轻量摘要：可见控件类型计数、focused 控件类型、文本框内容长度/是否变化、modal/loading/滚动偏移/选中状态、光标位置（`CGEvent`）、节点总数、距上次动作时间等，映射到同一 48 维特征。
-4. **动作日志**：同步记录 `CGEvent`（鼠标点击/拖动/滚轮/键盘输入）与可选的 Agent 动作（click/type/scroll/confirm/dismiss/navigate），带时间戳，用于生成 intent 弱标签。
-5. **隐私处理**：本地脱敏，文本区域可模糊或只保留 AX 长度/哈希；密码框内容一律丢弃；数据仅本地存储。
-
-目录约定（真实数据可直接复用 `FIMDataset` 格式）：
-`data/real/<session>/images/*.png`、`seq/*.npy`、`labels.jsonl`（字段同合成数据，`meta.source="real"`）。
-
-### 5.2 打标流程（教师模型蒸馏 + 人工抽检）
-
-1. **自动初标**：用动作日志 + 帧差分 + AX 变化规则生成 `change_type/component` 弱标签（如出现新模态框 → modal/dialog/confirm；文本框内容长度增加 → text_change/textfield/type；滚动偏移变化 → scroll/canvas/scroll）。
-2. **教师模型蒸馏**：对规则难以判定的片段（焦点切换、无动作 loading、歧义 selection 等），把「变化帧 + 8 帧历史 + AX 摘要」送入云端/大参数多模态教师模型（或强本地 VLM），用固定短码 prompt 要求输出 `change_type/component/intent` 与置信度；教师结果作为软/硬标签，并记录教师版本与 prompt hash。
-3. **一致性过滤**：规则标签与教师标签一致 → 高置信样本；不一致或教师低置信 → 进入人工队列。
-4. **人工抽检**：按场景/类别分层随机抽检（建议每类 ≥30 条/周），双人复核分歧样本；统计抽检一致率，低于阈值（如 <95%）时回退重标或调整规则。人工确认的样本可回流为金标验证集。
-5. **划分**：按录制 session 划分 train/val/test，避免同一界面泄漏；保持类别均衡与长尾真实分布两套评估。
-
-## 6. 训练
+## 5. 训练（`training/train.py`）
 
 ```bash
 cd training
-uv sync                      # 或直接使用已建好的 .venv（torch 2.15 + numpy + pillow + onnx + pytest）
-uv run python synth.py --out data/synth --n-train 800 --n-val 200 --seed 42
-uv run python train.py --data-dir data/synth --epochs 5 --batch-size 64 --lr 4e-3 \
-    --device auto --out checkpoints/fim.pt --metrics metrics.json
-uv run python eval.py --checkpoint checkpoints/fim.pt --data-dir data/synth \
-    --split val --report outputs/eval_report.json
-uv run python export.py --checkpoint checkpoints/fim.pt --out-dir outputs/export
-uv run pytest
+.venv/bin/python synth.py --out data/synth --n-train 800 --n-val 200 --seed 42   # 旧默认数据仍可用
+.venv/bin/python train.py --data-dir data/mix_en,data/mix_zh \
+    --epochs 18 --batch-size 64 --lr 3e-3 --device mps --augment \
+    --label-smoothing 0.05 --ema-decay 0.995 \
+    --out checkpoints/fim.pt --metrics metrics.json
 ```
 
-### 默认超参
+- 新增：`label_smoothing=0.05`、**EMA**（decay 0.995、warmup `(1+step)/(10+step)`，评估与保存都用 EMA 权重）、`--data-dir` 支持逗号多目录。
+- 数据增强沿用 `augment.py`（亮度/对比度/模糊/JPEG/缩放/遮挡/DPI）。
 
-| 项 | 值 |
-| --- | --- |
-| 优化器 | AdamW, lr 4e-3, weight_decay 1e-4, CosineAnnealingLR |
-| batch size | 64 |
-| epochs | 5（默认 CLI 4） |
-| 损失 | `1.0*CE(change) + 1.0*CE(component) + 1.5*CE(intent) + 0.2*BCE(conf, 三头全对)` |
-| 设备 | auto（MPS 可用则 MPS，否则 CPU）；`--device cpu/mps` 可强制 |
-| 指标 | change/component/intent accuracy、macro-F1、joint acc、confidence mean、ECE |
-| 复现 | `--seed 0`（torch/numpy），数据 `--data-seed 42` |
+### 实测结果（MPS，18 epochs，总耗时 1827.7s ≈ 30.5 分钟）
 
-### 实测（Apple Silicon 8GB, macOS, Python 3.14, torch 2.15, MPS）
+- 训练日志：epoch 1 val joint 0.869 → epoch 5 0.998 → epoch 8 起 1.000；最终 **best epoch 18：change 1.000 / component 1.000 / intent 1.000，joint 1.000，confidence mean 0.978，ECE 0.0219**（`metrics.json`）。
 
-合成数据 800 train / 200 val（seed 42），5 epochs，总耗时约 40s（首次 MPS 编译 epoch 约 15s，之后 3~9s/epoch）：
+**新旧模型对比（同一验证集，v1 = 旧 checkpoint，v2 = 新 checkpoint）**
 
-| 任务 | accuracy | macro-F1 |
-| --- | --- | --- |
-| change_type | 0.895 | 0.820 |
-| component | 0.860 | 0.787 |
-| intent | 0.885 | 0.790 |
+| 验证集 | 模型 | change acc | component acc / F1 | intent acc | joint acc | conf mean | ECE |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 纯合成 val（400，未参与训练） | v1 旧 | 0.993 | 0.978 / 0.974 | 0.995 | 0.975 | 0.953 | — |
+| 纯合成 val（400，未参与训练） | **v2 新** | **1.000** | **1.000 / 1.000** | **1.000** | **1.000** | 0.978 | 0.022 |
+| **hard_val：全真实背景合成（500，独立种子）** | v1 旧 | 0.916 | 0.830 / 0.784 | 0.932 | **0.798** | 0.946（过度自信） | — |
+| **hard_val：全真实背景合成（500，独立种子）** | **v2 新** | **1.000** | **0.998 / 0.998** | **1.000** | **0.998** | 0.978 | 0.020 |
+| 混合验证 mix_en + mix_zh（1000） | v2 新 | 1.000 | 1.000 / 1.000 | 1.000 | 1.000 | 0.978 | 0.022 |
 
-- joint acc 0.765，confidence mean 0.775，ECE 0.082；checkpoint 530KB，ONNX 515KB。
-- 模型参数量 130,459；CPU 单帧推理（batch=1）中位 **1.36ms**，P95 **3.68ms**，进程峰值 RSS **196MB**。
+> 说明：hard_val 的「真实背景」是把合成控件画在真实截图裁片上，并非带真值标注的真实操作录屏——它衡量的是域偏移下的鲁棒性提升（v1 在真实背景上掉到 79.8%，v2 提升到 99.8%），不等于真机无标注录屏的绝对准确率；后续仍需按 `docs/fim.md` 旧文第 5 节的真实采集+打标流程补真机标注数据。
 
-## 7. 延迟 / 内存目标
+## 6. 导出与延迟（`training/export.py` / `bench.py`）
 
-| 指标 | 目标 | 当前实测（M 系列 CPU） |
-| --- | --- | --- |
-| 单帧推理延迟 | < 30ms/帧 | 中位 1.4ms，P95 3.7ms |
-| 模型内存 | < 2GB | 进程峰值 RSS 196MB（含 PyTorch） |
-| 参数量 | < 5M | 0.13M |
-| 权重体积 | — | 530KB（TorchScript 586KB / ONNX 515KB） |
+```bash
+.venv/bin/python export.py --checkpoint checkpoints/fim.pt --out-dir outputs/export
+.venv/bin/python bench.py --checkpoint checkpoints/fim.pt --out outputs/benchmark.json --iters 150
+.venv/bin/python eval.py --checkpoint checkpoints/fim.pt --data-dir data/mix_en,data/mix_zh --report outputs/eval_report.json
+.venv/bin/python eval.py --checkpoint checkpoints/fim.pt --data-dir data/hard_val --report outputs/eval_report_hard.json
+```
 
-运行时建议：模型常驻内存，帧差分与裁剪在采集线程完成，推理线程以 batch=1 消费；每帧只做一次前向，避免重复预处理。真实数据训练后需重新测 P95 延迟与校准误差（ECE），若 confidence 偏差大，可用验证集做温度缩放。
+- 产物：`outputs/export/fim_weights.pt`（2.5MB）、`fim_torchscript.pt`（2.6MB）、`fim.onnx`（2.5MB）、`export_manifest.json`。
+- **ONNX / TorchScript 与 PyTorch 输出数值一致**（4 个输出头 max_abs_diff ≤ 3e-6，`FIMInferencer` 走 checkpoint 与 onnx 结果完全相同）。
+- CPU 单帧（batch=1）延迟（`outputs/benchmark.json`）：TorchScript median **2.16ms** / P95 5.50ms；ONNX median **1.57ms** / P95 2.62ms；MPS fp16 median 1.95ms —— 均远低于 30ms 目标。
+
+## 7. 运行时：按需 FIM（v2 默认，`runtime/fim_ondemand.py`）
+
+**问题**：旧的 `ContinuousVideoStream` 是后台线程 2fps 一直截屏 + 一直跑本地模型，SkyFree 跑任务时一直开着一套常驻采样，时间一长会卡。而且它每次分析的是整屏缩略，计算浪费。
+
+**改造（`general_runner.py` 默认行为）**：
+
+- **不常驻、无后台线程、不额外截屏**：不启动 `ContinuousVideoStream`（仍保留，需要时 `--video-stream` 显式开启）。只在 RealObserver 每次观察时（已经截好 1 张图、拿完 AX 快照）工作。
+- **一次只分析一小片**：`OnDemandFIM.analyze(image)` 先把图片缩成 160px 宽灰度小图，与上一张做一次像素差（约 160×100 的 numpy 运算）→ 取变化 bbox → 裁剪变化区周围最多 176px 的方形小片 → 缩成 128×128 → 拼 8×64×64 时序（直接复用之前 8 张观察缩略图）→ 调一次 FIM。
+- **没变化不推理 / 懒加载**：变化像素占比 < 0.06% 直接跳过，模型都不碰；第一帧只建基准；checkpoint 在第一次「真有变化」时才加载，加载失败也不崩（摘要里标"模型不可用"）。空闲时 CPU/线程都为 0。
+- **AX 近似特征**：`AXSnapshotHook` 记下最近一次 `ax_snapshot`，`ax_features_from_snapshot()` 映射到 48 维特征喂给模型；`ScreenCaptureHook` 只记忆最近一次 `capture` 的图，不改行为。
+- **接入**：`OnDemandVideoAdapter` 实现 `RealObserver(video=...)` 期望的 `digest(strip_path=...)` 接口，返回 `on_demand=True` 的摘要（不再生成抽帧条图片），日志输出 `[fim] 按需 FIM（只在观察时分析变化小片 128×128，区域 右下，覆盖 0.7%）：change=… component=… intent=… conf=0.78`。
+- **CLI**：`python -m services.agent.general_runner --task …`（默认按需 FIM）；`--no-fim` 关闭；`--fim-checkpoint` 指定权重；`--video-stream` 回到旧的常驻连续视频流（`--no-video` 保留兼容，等同默认）。
+- 依赖：主仓库 `.venv` 新增 `numpy`、`torch`（SkyFree 侧车用 `.venv/bin/python` 运行，按需加载 FIM 时才有 import；不触发推理时无模型开销）。
+- 实测（`services/agent/tests/test_fim_ondemand.py`）：两帧无变化 → 模型调用 0 次、无新线程、每次观察只截 1 张图；第二帧有变化 → 仅推理 1 次且 patch 为 128×128、crop 边长 ≤176（不是整屏）；再次无变化 → 不再推理；第一帧不加载模型、checkpoint 缺失也不崩。
