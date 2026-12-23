@@ -30,7 +30,7 @@ uv run python scripts/agent_pipeline_smoke.py  # 连续视频小模型 + 子智�
 - FIM v2：610K 参数（残差+SE+显式运动差分），合成+真实截图背景混合训练；纯合成 val joint 1.000、全真实背景困难集 joint 0.998（旧版 0.798）；ONNX CPU 1.57ms/帧；运行时默认**按需推理**（不常驻、无后台线程，只在观察时有变化才裁一小片 128×128 跑一次，见 `docs/fim.md`）
 - 原生 daemon：`cd native && swift build`（ScreenCaptureKit / AX / CGEvent / 热键）
 - 菜单栏 App：`cd apps/macos && swift build`
-- 训练：`cd training && uv sync --extra dev && uv run pytest`（48 tests；FIM Predictor 阶段三采集/切片/弱标注/可视化工具见 `docs/FIM-Predictor-1.0-阶段3-数据采集与自动标注报告.md`）
+- 训练：`cd training && uv sync --extra dev && uv run pytest`（59 tests；FIM Predictor 阶段三/四/五见 `docs/FIM-Predictor-1.0-阶段3-数据采集与自动标注报告.md`、`docs/FIM-Predictor-1.0-阶段4-模型设计.md`、`docs/FIM-Predictor-1.0-阶段5-训练与优化报告.md`）
 - 评测：`uv run pytest evals/tests`（23 tests）
 - 真实 DeepSeek：`export DEEPSEEK_API_KEY=... && uv run python scripts/deepseek_smoke.py`
 - 真实闭环：`uv run python scripts/real_task_demo.py` 实测 PASS（计算器 12*34=408，截屏 + AX 验收）；`--task textedit` 亦通过；fake daemon 单测 `uv run pytest services/agent/tests/test_real_loop.py`（9 tests）；详见 `docs/real-loop.md`
@@ -43,6 +43,7 @@ uv run python scripts/agent_pipeline_smoke.py  # 连续视频小模型 + 子智�
 - 输入快捷键：主窗口输入框 **回车直接发送**、Shift+回车换行、**长按空格说话**（松开发送，轻点仍是空格；中文输入法组字时不拦截）；走 daemon `voice_start/voice_partial/voice_stop` 实时识别
 - 连续视频小模型：`runtime/video_stream.py` 后台 2fps 连续采样 → 帧差分 + 本地意图标签 → 时间线文本 + 抽帧条图片喂给大模型，`docs/video-stream.md`
 - **FIM Predictor 1.0 已接入**：`runtime/fim_predictor_runtime.py` 按需读取整屏最近 8 帧，输出未来 1 秒的 change/component/intent/time/confidence（影子模式，仅作 planner 参考，不直接执行动作）；`general_runner` 默认开启，`--no-predictor` 可关；MCP 插件新增 `fim_predict` 工具，见 `docs/fim-predictor-runtime.md`
+- **FIM Predictor 1.0 阶段四/五**：选定 56,341 参数结构化 GRU（`training/predictor/model_v1.py`、`train_v1.py`），在 `predictor_mix_en` **synthetic** 数据上完成 8 轮 CPU 训练、Persistence 对比、ONNX 导出（238,391 字节，CPU 单线程 median 0.8962ms）与断点续训测试；指标仅代表 synthetic baseline，不是真实准确率
 - 大模型多子智能体：`services/agent/subagents.py` 默认并行派发 ax/vision/motion/risk 四个侦察子智能体，Lead 可 `spawn` 追加临时子智能体，`docs/subagents.md`
 - 本地回退：DeepSeek 余额不足/401/网络不通时自动切换到本机 Ollama（优先 `qwen3:0.6b`，`SKYFREE_OLLAMA_MODEL` 可覆盖），全程离线可用
 
