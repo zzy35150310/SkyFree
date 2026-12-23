@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2563eb">
+  <meta name="description" content="SkyFree 安卓助手：本地 AI 助手与桌面智能体入口">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/style.css">
+  <title>SkyFree 安卓助手</title>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <img src="/icons/icon-192.png" alt="" class="logo">
+        <div>
+          <div class="title">SkyFree 安卓助手</div>
+          <div class="subtitle" id="status">正在连接本地服务…</div>
+        </div>
+      </div>
+      <button id="clearBtn" class="ghost" type="button" aria-label="清空对话">清空</button>
+    </header>
+
+    <main id="messages" class="messages" aria-live="polite">
+      <div class="bubble assistant">
+        你好，我是 <strong>SkyFree 安卓助手</strong>。可以问我问题、让我写作或解释概念。<br>
+        当前是移动端助手原型，后续会接入远程操控 Mac 的能力。
+      </div>
+      <div class="chips" id="chips">
+        <button type="button" data-prompt="你是谁？你能做什么？">你能做什么</button>
+        <button type="button" data-prompt="帮我写一段简短的自我介绍">写段自我介绍</button>
+        <button type="button" data-prompt="用三句话解释什么是本地 AI 模型">解释本地 AI</button>
+      </div>
+    </main>
+
+    <form id="composer" class="composer">
+      <textarea id="input" rows="1" maxlength="4000" placeholder="发消息…" enterkeyhint="send" autocomplete="off"></textarea>
+      <button id="sendBtn" type="submit" class="send" aria-label="发送">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg>
+      </button>
+    </form>
+  </div>
+  <script src="/app.js" defer></script>
+</body>
+</html>

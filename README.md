@@ -46,6 +46,13 @@ uv run python scripts/agent_pipeline_smoke.py  # 连续视频小模型 + 子智�
 - 大模型多子智能体：`services/agent/subagents.py` 默认并行派发 ax/vision/motion/risk 四个侦察子智能体，Lead 可 `spawn` 追加临时子智能体，`docs/subagents.md`
 - 本地回退：DeepSeek 余额不足/401/网络不通时自动切换到本机 Ollama（优先 `qwen3:0.6b`，`SKYFREE_OLLAMA_MODEL` 可覆盖），全程离线可用
 
+## 安卓助手（PWA，2026-12-23）
+
+- `python scripts/android_assistant.py --offline` 启动本地移动端助手（默认 `127.0.0.1:8765`）
+- 手机同一 Wi-Fi 访问：`python scripts/android_assistant.py --host 0.0.0.0`，用安卓 Chrome 打开 Mac 局域网 IP，菜单“添加到主屏幕”即可像 App 一样使用
+- 前端：`services/mobile/web/`（响应式 UI + PWA manifest + Service Worker）；后端：`services/mobile/server.py`（`/api/health`、`/api/chat`，复用 `services.agent.chat` 的 DeepSeek/Ollama/离线回退）
+- APK 后续计划：用 Capacitor / WebView 包装同一套 PWA（见 `apps/android/README.md`、`docs/android-assistant.md`）
+
 ## 新增能力（2026-12-20）
 - **AI 助手模式**：非桌面指令（闲聊、问答、写作）走 `services/agent/chat.py`，DeepSeek 回答并保留最近对话；桌面/视频指令才进入操控循环
 - **视频剪辑技能**：`services/agent/skills/video_edit.py`（ffmpeg/ffprobe）支持裁剪、拼接、提取音频、转 GIF、压缩、缩放、加字幕、截帧、变速；自然语言如“把桌面最新视频剪成前 5 秒”
