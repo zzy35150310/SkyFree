@@ -30,7 +30,7 @@ uv run python scripts/agent_pipeline_smoke.py  # 连续视频小模型 + 子智�
 - FIM v2：610K 参数（残差+SE+显式运动差分），合成+真实截图背景混合训练；纯合成 val joint 1.000、全真实背景困难集 joint 0.998（旧版 0.798）；ONNX CPU 1.57ms/帧；运行时默认**按需推理**（不常驻、无后台线程，只在观察时有变化才裁一小片 128×128 跑一次，见 `docs/fim.md`）
 - 原生 daemon：`cd native && swift build`（ScreenCaptureKit / AX / CGEvent / 热键）
 - 菜单栏 App：`cd apps/macos && swift build`
-- 训练：`cd training && uv sync --extra dev && uv run pytest`（33 tests）
+- 训练：`cd training && uv sync --extra dev && uv run pytest`（48 tests；FIM Predictor 阶段三采集/切片/弱标注/可视化工具见 `docs/FIM-Predictor-1.0-阶段3-数据采集与自动标注报告.md`）
 - 评测：`uv run pytest evals/tests`（23 tests）
 - 真实 DeepSeek：`export DEEPSEEK_API_KEY=... && uv run python scripts/deepseek_smoke.py`
 - 真实闭环：`uv run python scripts/real_task_demo.py` 实测 PASS（计算器 12*34=408，截屏 + AX 验收）；`--task textedit` 亦通过；fake daemon 单测 `uv run pytest services/agent/tests/test_real_loop.py`（9 tests）；详见 `docs/real-loop.md`
