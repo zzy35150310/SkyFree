@@ -252,6 +252,42 @@ def test_shadow_tracker_records_weak_label_comparison_and_appends_log(tmp_path, 
     assert 0.0 <= summary["weak_label_event_match_rate"] <= 1.0
 
 
+def test_shadow_tracker_runtime_bounds_records_log_and_close_clears(tmp_path, v1_artifacts):
+    ckpt, onnx_path = v1_artifacts
+    log_path = tmp_path / "shadow_bounded.jsonl"
+    runtime = V1PredictorRuntime(
+        checkpoint=ckpt, onnx_path=onnx_path, backend="torch",
+        shadow_log_path=log_path, shadow_horizon_s=1.0,
+        shadow_max_records=3, shadow_log_max_bytes=4096, shadow_max_pending=4,
+    )
+    last = None
+    for i in range(10):
+        last = runtime.observe(
+            _img(color=(40 + i * 5, 60, 80), changed=(i % 2 == 0)), ts=float(i),
+        )
+    assert last is not None and "error" not in last
+    assert last["shadow_compared"] == runtime.tracker.n_compared == 9
+    assert len(runtime.tracker.records) == 3
+    assert runtime.tracker.records_trimmed == 6
+    summary = runtime.summary()["shadow"]
+    assert summary["n_compared"] == 9
+    assert summary["n_records_retained"] == 3
+    assert summary["max_records"] == 3
+    assert summary["records_trimmed"] == 6
+    assert summary["log_truncated"] is True
+    assert summary["log_skipped"] > 0
+    assert summary["log_bytes_written"] <= 4096
+    assert log_path.stat().st_size <= 4096
+    assert 0.0 <= summary["change_detection_accuracy"] <= 1.0
+
+    runtime.close()
+    assert len(runtime.tracker.records) == 0
+    assert runtime.tracker.n_compared == 9
+    after_close = runtime.summary()["shadow"]
+    assert after_close["n_compared"] == 9
+    assert "change_detection_accuracy" in after_close
+
+
 def test_unified_interface_sanitizes_action_keys_and_marks_readonly():
     class FakeCurrent:
         def analyze(self, image, *, ax=None):

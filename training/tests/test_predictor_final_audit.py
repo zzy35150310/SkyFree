@@ -114,16 +114,29 @@ def test_onnx_parity_helper_on_small_dataset(tmp_path, tiny_v1):
     }
 
 
-def test_shadow_memory_audit_counts_unbounded_records(tmp_path, tiny_v1):
+def test_shadow_memory_audit_keeps_records_and_log_bounded(tiny_v1):
     ckpt, onnx_path = tiny_v1
     out = shadow_memory_audit(
-        ckpt, onnx_path, n_observations=30, projected_fps=(2,)
+        ckpt, onnx_path, n_observations=40, projected_fps=(2, 30),
+        max_records=8, max_log_bytes=32768, max_pending=4,
     )
-    assert out["n_records_retained"] >= out["n_observations"]
+    assert out["n_compared_total"] >= out["n_observations"]
+    assert out["n_records_retained"] <= out["max_records"] == 8
+    assert out["records_trimmed"] > 0
+    assert out["records_bounded"] is True
+    assert out["log_bounded"] is True
+    assert out["jsonl_bytes"] <= 32768
+    assert out["log_truncated"] is True
+    assert out["log_skipped"] > 0
     assert out["retained_bytes_per_record"] > 0
-    assert out["jsonl_bytes"] > 0
     assert "2fps_24h" in out["projection"]
     assert out["projection"]["2fps_24h"]["retained_records_mb"] > 0
+    # 24 小时投影不再随时间线性增长：内存受 max_records 限制，日志受字节上限限制。
+    assert (
+        out["projection"]["2fps_24h"]["retained_records_mb"]
+        == out["projection"]["30fps_24h"]["retained_records_mb"]
+    )
+    assert out["projection"]["30fps_24h"]["jsonl_log_mb"] <= 0.04
 
 
 def test_run_audit_refuses_to_overwrite_non_empty_dir(tmp_path, tiny_v1):

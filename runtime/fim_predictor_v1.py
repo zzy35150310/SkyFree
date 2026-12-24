@@ -48,6 +48,10 @@ DEFAULT_DT = 1.0
 DEFAULT_UNCERTAINTY_THRESHOLD = 0.55
 SHADOW_HORIZON_S = 1.0
 SHADOW_SCHEMA = "skyfree.predictor.shadow.v1"
+# P1-1：影子记录必须有界，避免长跑时 records / JSONL 无上限增长。
+DEFAULT_SHADOW_MAX_RECORDS = 256
+DEFAULT_SHADOW_MAX_PENDING = 256
+DEFAULT_SHADOW_LOG_MAX_BYTES = 10 * 1024 * 1024  # 10 MB；达到上限后停止追加，不删除旧日志
 
 ONNX_INPUT_NAMES = ["history", "dt", "ui_state"]
 ONNX_OUTPUT_NAMES = [
@@ -169,18 +173,53 @@ class ShadowComparisonTracker:
 
     * 真实结果不是人工标签，记录里明确写 ``actual_label_source=weak_label_auto_diff``；
     * 只追加写入 JSONL，不覆盖已有文件；写出失败不影响预测；
+    * 内存有界：``records`` 只保留最近 ``max_records`` 条（默认 256），完整指标由
+      增量计数器维护；``_pending`` 同样有上限；达到日志字节上限后停止追加并标记
+      ``log_truncated``，不删除或覆盖已有日志；
     * 全部指标只是弱标签对齐诊断，不能当真实世界准确率。
     """
 
-    def __init__(self, horizon_s: float = SHADOW_HORIZON_S,
-                 log_path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        horizon_s: float = SHADOW_HORIZON_S,
+        log_path: str | Path | None = None,
+        *,
+        max_records: int = DEFAULT_SHADOW_MAX_RECORDS,
+        max_log_bytes: int = DEFAULT_SHADOW_LOG_MAX_BYTES,
+        max_pending: int = DEFAULT_SHADOW_MAX_PENDING,
+    ) -> None:
         self.horizon_s = float(horizon_s)
         self.log_path = Path(log_path) if log_path else None
+        self.max_records = max(1, int(max_records))
+        self.max_log_bytes = int(max_log_bytes)
+        self.max_pending = max(1, int(max_pending))
         self._pending: deque[dict[str, Any]] = deque()
-        self.records: list[dict[str, Any]] = []
+        self.records: deque[dict[str, Any]] = deque(maxlen=self.max_records)
         self.n_predicted = 0
+        self.n_compared = 0
+        self.records_trimmed = 0
+        self.pending_dropped = 0
         self.log_errors = 0
         self.last_log_error: str | None = None
+        self.log_bytes_written = 0
+        self.log_lines_written = 0
+        self.log_skipped = 0
+        self.log_truncated = False
+        self._log_bytes: int | None = None
+        # 全量对比的增量统计（不依赖被裁剪的 records）
+        self._event_match_count = 0
+        self._change_correct_count = 0
+        self._false_positive_count = 0
+        self._false_negative_count = 0
+        self._uncertainty_flag_count = 0
+        self._state_mse_sum = 0.0
+        self._state_mse_count = 0
+        self._time_abs_error_sum = 0.0
+        self._time_abs_error_count = 0
+        self._confidence_sum = 0.0
+        self._confidence_count = 0
+        self._uncertainty_score_sum = 0.0
+        self._uncertainty_score_count = 0
 
     @staticmethod
     def _small(image: Image.Image) -> Image.Image:
@@ -204,6 +243,9 @@ class ShadowComparisonTracker:
         if image is None or not isinstance(prediction, dict) or prediction.get("error"):
             return
         self.n_predicted += 1
+        if len(self._pending) >= self.max_pending:
+            self._pending.popleft()
+            self.pending_dropped += 1
         self._pending.append({
             "ts": float(ts),
             "image": self._small(image),
@@ -220,10 +262,44 @@ class ShadowComparisonTracker:
         while self._pending and (now - self._pending[0]["ts"]) >= self.horizon_s - 1e-6:
             item = self._pending.popleft()
             rec = self._compare(item, now, cur_small)
+            evicted = len(self.records) >= self.max_records
             self.records.append(rec)
+            if evicted:
+                self.records_trimmed += 1
+            self._update_counters(rec)
             created.append(rec)
             self._append_log(rec)
         return created
+
+    def _update_counters(self, rec: dict[str, Any]) -> None:
+        cmp_ = rec.get("comparison") or {}
+        self.n_compared += 1
+        if cmp_.get("event_match"):
+            self._event_match_count += 1
+        if cmp_.get("change_detection_correct"):
+            self._change_correct_count += 1
+        if cmp_.get("false_positive"):
+            self._false_positive_count += 1
+        if cmp_.get("false_negative"):
+            self._false_negative_count += 1
+        if cmp_.get("uncertainty_flag"):
+            self._uncertainty_flag_count += 1
+        mse = cmp_.get("state_mse")
+        if mse is not None:
+            self._state_mse_sum += float(mse)
+            self._state_mse_count += 1
+        terr = cmp_.get("time_abs_error")
+        if terr is not None:
+            self._time_abs_error_sum += float(terr)
+            self._time_abs_error_count += 1
+        conf = cmp_.get("confidence")
+        if conf is not None:
+            self._confidence_sum += float(conf)
+            self._confidence_count += 1
+        unc = cmp_.get("uncertainty_score")
+        if unc is not None:
+            self._uncertainty_score_sum += float(unc)
+            self._uncertainty_score_count += 1
 
     def _compare(self, item: dict[str, Any], now: float, cur_small: Image.Image) -> dict[str, Any]:
         pred = item["prediction"]
@@ -303,52 +379,84 @@ class ShadowComparisonTracker:
         if self.log_path is None:
             return
         try:
+            line = json.dumps(rec, ensure_ascii=False) + "\n"
+            line_bytes = line.encode("utf-8")
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
-            with self.log_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            if self._log_bytes is None:
+                self._log_bytes = (
+                    self.log_path.stat().st_size if self.log_path.exists() else 0
+                )
+            # max_log_bytes <= 0 表示不限制（默认 10MB 上限）；达到上限只停止追加，
+            # 不删除、不覆盖已有日志，并用 log_truncated/log_skipped 显式记录。
+            if self.max_log_bytes > 0 and self._log_bytes + len(line_bytes) > self.max_log_bytes:
+                self.log_truncated = True
+                self.log_skipped += 1
+                self.log_bytes_written = self._log_bytes
+                return
+            with self.log_path.open("ab") as f:
+                f.write(line_bytes)
+            self._log_bytes += len(line_bytes)
+            self.log_bytes_written = self._log_bytes
+            self.log_lines_written += 1
         except Exception as exc:  # noqa: BLE001
             self.log_errors += 1
             self.last_log_error = f"{type(exc).__name__}: {exc}"
 
+    def close(self) -> None:
+        """清理待比较队列和内存中的原始记录；全量统计计数器保留，summary 仍可读。"""
+        self._pending.clear()
+        self.records.clear()
+
     def summary(self) -> dict[str, Any]:
-        recs = self.records
-        n = len(recs)
+        n = self.n_compared
         base: dict[str, Any] = {
             "n_predicted": self.n_predicted,
             "n_compared": n,
+            "n_records_retained": len(self.records),
+            "max_records": self.max_records,
+            "records_trimmed": self.records_trimmed,
             "n_pending": len(self._pending),
+            "max_pending": self.max_pending,
+            "pending_dropped": self.pending_dropped,
             "horizon_s": self.horizon_s,
             "actual_label_source": "weak_label_auto_diff",
-            "note": "weak-label shadow diagnostics, NOT real-world accuracy",
+            "note": (
+                "weak-label shadow diagnostics, NOT real-world accuracy; "
+                "metrics aggregate all comparisons via counters, raw records are bounded"
+            ),
             "log_path": str(self.log_path) if self.log_path else None,
             "log_errors": self.log_errors,
+            "log_bytes_written": self.log_bytes_written,
+            "log_lines_written": self.log_lines_written,
+            "log_max_bytes": self.max_log_bytes,
+            "log_truncated": self.log_truncated,
+            "log_skipped": self.log_skipped,
         }
         if n == 0:
             return base
-        comp = [r["comparison"] for r in recs]
         base.update({
-            "weak_label_event_match_rate": round(sum(1 for c in comp if c["event_match"]) / n, 6),
-            "change_detection_accuracy": round(
-                sum(1 for c in comp if c["change_detection_correct"]) / n, 6
-            ),
-            "false_positive_rate": round(sum(1 for c in comp if c["false_positive"]) / n, 6),
-            "false_negative_rate": round(sum(1 for c in comp if c["false_negative"]) / n, 6),
+            "weak_label_event_match_rate": round(self._event_match_count / n, 6),
+            "change_detection_accuracy": round(self._change_correct_count / n, 6),
+            "false_positive_rate": round(self._false_positive_count / n, 6),
+            "false_negative_rate": round(self._false_negative_count / n, 6),
+            "uncertainty_flag_rate": round(self._uncertainty_flag_count / n, 6),
         })
-        mse = [c["state_mse"] for c in comp if c.get("state_mse") is not None]
-        if mse:
-            base["mean_state_mse"] = round(float(sum(mse) / len(mse)), 6)
-        terr = [c["time_abs_error"] for c in comp if c.get("time_abs_error") is not None]
-        if terr:
-            base["mean_time_abs_error"] = round(float(sum(terr) / len(terr)), 4)
-        confs = [float(c["confidence"]) for c in comp if c.get("confidence") is not None]
-        if confs:
-            base["mean_confidence"] = round(sum(confs) / len(confs), 6)
-        uncs = [float(c["uncertainty_score"]) for c in comp if c.get("uncertainty_score") is not None]
-        if uncs:
-            base["mean_uncertainty_score"] = round(sum(uncs) / len(uncs), 6)
-        base["uncertainty_flag_rate"] = round(
-            sum(1 for c in comp if c.get("uncertainty_flag")) / n, 6
-        )
+        if self._state_mse_count:
+            base["mean_state_mse"] = round(
+                self._state_mse_sum / self._state_mse_count, 6
+            )
+        if self._time_abs_error_count:
+            base["mean_time_abs_error"] = round(
+                self._time_abs_error_sum / self._time_abs_error_count, 4
+            )
+        if self._confidence_count:
+            base["mean_confidence"] = round(
+                self._confidence_sum / self._confidence_count, 6
+            )
+        if self._uncertainty_score_count:
+            base["mean_uncertainty_score"] = round(
+                self._uncertainty_score_sum / self._uncertainty_score_count, 6
+            )
         return base
 
 
@@ -370,6 +478,9 @@ class V1PredictorRuntime:
         uncertainty_threshold: float = DEFAULT_UNCERTAINTY_THRESHOLD,
         shadow_log_path: str | Path | None = None,
         shadow_horizon_s: float = SHADOW_HORIZON_S,
+        shadow_max_records: int = DEFAULT_SHADOW_MAX_RECORDS,
+        shadow_log_max_bytes: int = DEFAULT_SHADOW_LOG_MAX_BYTES,
+        shadow_max_pending: int = DEFAULT_SHADOW_MAX_PENDING,
         calibration_path: str | Path | None = None,
         calibration_enabled: bool = True,
     ) -> None:
@@ -394,6 +505,9 @@ class V1PredictorRuntime:
         self.uncertainty_threshold = float(uncertainty_threshold)
         self.shadow_log_path = Path(shadow_log_path) if shadow_log_path else None
         self.shadow_horizon_s = float(shadow_horizon_s)
+        self.shadow_max_records = max(1, int(shadow_max_records))
+        self.shadow_log_max_bytes = int(shadow_log_max_bytes)
+        self.shadow_max_pending = max(1, int(shadow_max_pending))
         self._using_default_250k = (
             self.checkpoint == DEFAULT_V1_CHECKPOINT or self.onnx_path == DEFAULT_V1_ONNX
         )
@@ -425,7 +539,11 @@ class V1PredictorRuntime:
         self.infer_calls = 0
         self._last: dict[str, Any] | None = None
         self.tracker = ShadowComparisonTracker(
-            horizon_s=self.shadow_horizon_s, log_path=self.shadow_log_path,
+            horizon_s=self.shadow_horizon_s,
+            log_path=self.shadow_log_path,
+            max_records=self.shadow_max_records,
+            max_log_bytes=self.shadow_log_max_bytes,
+            max_pending=self.shadow_max_pending,
         )
 
     @property
@@ -711,7 +829,7 @@ class V1PredictorRuntime:
                 actual_frames=actual_frames, dt_val=dt_val,
             )
             self.tracker.add_prediction(ts_val, image, res)
-            res["shadow_compared"] = len(self.tracker.records)
+            res["shadow_compared"] = self.tracker.n_compared
             self._last = res
             return res
         except Exception as exc:  # noqa: BLE001 - degrade gracefully
@@ -764,17 +882,11 @@ class V1PredictorRuntime:
 
     def close(self) -> None:
         self._frames.clear()
-        self._pending_clear()
+        self.tracker.close()
         self._last = None
         self._torch_model = None
         self._onnx_session = None
         self._active_backend = None
-
-    def _pending_clear(self) -> None:
-        try:
-            self.tracker._pending.clear()  # noqa: SLF001 - explicit cleanup
-        except Exception:
-            pass
 
 
 def format_future_v1(future: dict[str, Any] | None) -> str:
@@ -804,6 +916,9 @@ __all__ = [
     "ONNX_OUTPUT_NAMES",
     "SHADOW_HORIZON_S",
     "SHADOW_SCHEMA",
+    "DEFAULT_SHADOW_MAX_RECORDS",
+    "DEFAULT_SHADOW_MAX_PENDING",
+    "DEFAULT_SHADOW_LOG_MAX_BYTES",
     "ShadowComparisonTracker",
     "V1PredictorRuntime",
     "decode_onnx_outputs",

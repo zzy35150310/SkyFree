@@ -12,7 +12,7 @@
   2. 模型：泄露 AX（训练输入）vs 全零 AX（运行时真实输入）的验证集指标对比；
   3. ONNX / PyTorch 在验证集上的逐输出数值一致性与解码一致性；
   4. 真实样本 / 空白帧 / 随机噪声上的预测与不确定性标记；
-  5. 影子对比记录（ShadowComparisonTracker.records）的常驻内存增长与长时间延迟漂移；
+  5. 影子对比记录（records / pending / JSONL）在 P1-1 有界化后的容量、常驻内存与延迟漂移；
   6. 纯 ONNX 推理长时间运行的延迟与内存观测。
 
 所有指标都按数据来源标注：synthetic 分数不是真实世界准确率。
@@ -400,15 +400,29 @@ def shadow_memory_audit(
     n_observations: int = 2000,
     ts_step_s: float = 0.5,
     projected_fps: tuple[int, ...] = (2, 5, 30),
+    max_records: int | None = None,
+    max_log_bytes: int | None = None,
+    max_pending: int | None = None,
 ) -> dict[str, Any]:
-    """量化 ShadowComparisonTracker.records 的常驻增长与 observe 延迟漂移。"""
-    from runtime.fim_predictor_v1 import V1PredictorRuntime
+    """量化有界影子记录（records / pending / JSONL）的占用与 observe 延迟漂移。"""
+    from runtime.fim_predictor_v1 import (
+        DEFAULT_SHADOW_LOG_MAX_BYTES,
+        DEFAULT_SHADOW_MAX_PENDING,
+        DEFAULT_SHADOW_MAX_RECORDS,
+        V1PredictorRuntime,
+    )
 
+    mr = DEFAULT_SHADOW_MAX_RECORDS if max_records is None else int(max_records)
+    ml = DEFAULT_SHADOW_LOG_MAX_BYTES if max_log_bytes is None else int(max_log_bytes)
+    mp = DEFAULT_SHADOW_MAX_PENDING if max_pending is None else int(max_pending)
     with tempfile.TemporaryDirectory(prefix="fim_audit_shadow_") as tmp:
         log_path = Path(tmp) / "shadow.jsonl"
         rt = V1PredictorRuntime(
             checkpoint=checkpoint, onnx_path=onnx_path, backend="onnx",
             shadow_log_path=log_path,
+            shadow_max_records=mr,
+            shadow_log_max_bytes=ml,
+            shadow_max_pending=mp,
         )
         for i in range(10):
             rt.observe(_make_probe_image(i), ts=i * ts_step_s)
@@ -427,26 +441,58 @@ def shadow_memory_audit(
                 last.append(dt_ms)
         current_bytes, peak_bytes = tracemalloc.get_traced_memory()
         tracemalloc.stop()
-        n_records = len(rt.tracker.records)
+        tracker = rt.tracker
+        n_records = len(tracker.records)
+        total_compared = tracker.n_compared
+        records_trimmed = tracker.records_trimmed
+        max_records_actual = tracker.max_records
         log_bytes = log_path.stat().st_size if log_path.is_file() else 0
+        log_lines_written = tracker.log_lines_written
+        log_skipped = tracker.log_skipped
+        log_truncated = tracker.log_truncated
+        log_max_bytes_actual = tracker.max_log_bytes
+        pending_dropped = tracker.pending_dropped
+        n_pending = len(tracker._pending)  # noqa: SLF001 - read-only audit
+        rt.close()
     per_record = current_bytes / max(1, n_records)
+    log_per_record = log_bytes / max(1, log_lines_written)
     projections = {}
     for fps in projected_fps:
         for hours in (1, 24):
             count = fps * 3600 * hours
+            projected_retained = min(count, max_records_actual)
+            projected_log_bytes = count * log_per_record
+            if log_max_bytes_actual > 0:
+                projected_log_bytes = min(projected_log_bytes, float(log_max_bytes_actual))
             projections[f"{fps}fps_{hours}h"] = {
                 "comparisons": count,
-                "retained_records_mb": round(count * per_record / 1e6, 2),
-                "jsonl_log_mb": round(count * (log_bytes / max(1, n_records)) / 1e6, 2),
+                "retained_records_mb": round(projected_retained * per_record / 1e6, 2),
+                "jsonl_log_mb": round(projected_log_bytes / 1e6, 2),
             }
+    records_bounded = n_records <= max_records_actual
+    log_bounded = (
+        log_max_bytes_actual <= 0 or log_bytes <= log_max_bytes_actual
+    )
     return {
         "n_observations": n,
+        "n_compared_total": total_compared,
         "n_records_retained": n_records,
+        "max_records": max_records_actual,
+        "records_trimmed": records_trimmed,
+        "records_bounded": records_bounded,
+        "n_pending": n_pending,
+        "max_pending": tracker.max_pending,
+        "pending_dropped": pending_dropped,
         "tracemalloc_current_mb": round(current_bytes / 1e6, 3),
         "tracemalloc_peak_mb": round(peak_bytes / 1e6, 3),
         "retained_bytes_per_record": round(per_record, 1),
         "jsonl_bytes": log_bytes,
-        "jsonl_bytes_per_record": round(log_bytes / max(1, n_records), 1),
+        "jsonl_bytes_per_record": round(log_per_record, 1),
+        "log_lines_written": log_lines_written,
+        "log_skipped": log_skipped,
+        "log_truncated": log_truncated,
+        "log_max_bytes": log_max_bytes_actual,
+        "log_bounded": log_bounded,
         "observe_ms_first500_p50_p95": [
             round(_pct(first, 0.5), 3), round(_pct(first, 0.95), 3)
         ],
@@ -455,11 +501,13 @@ def shadow_memory_audit(
         ],
         "projection": projections,
         "note": (
-            "ShadowComparisonTracker.records 是普通 list，observe() 每次结算都会 append 并永不裁剪；"
-            "日志文件也无限追加。投影仅为按本机实测单条字节数的线性外推。"
+            "P1-1 fix: tracker.records is a bounded deque(maxlen=max_records); full metrics "
+            "are aggregated via counters over all comparisons; pending queue is bounded; "
+            "JSONL stops appending at log_max_bytes without deleting or overwriting existing "
+            "log lines. Projection uses measured bounded per-record bytes and the log cap; "
+            "it is still a linear estimate, not a real-world accuracy claim."
         ),
     }
-
 
 def inference_stability_audit(
     onnx_path: Path, *, iters: int = 3000, threads: int = 1
@@ -589,14 +637,20 @@ def _render_markdown(report: dict[str, Any]) -> str:
             )
     lines += [
         "",
-        "## 5. 影子记录内存",
+        "## 5. 影子记录内存（P1-1 有界化后）",
         "",
-        f"- 观测 {mem['n_observations']} 次 → records={mem['n_records_retained']}，"
-        f"tracemalloc 常驻 {mem['tracemalloc_current_mb']} MB，"
-        f"单条约 {mem['retained_bytes_per_record']} 字节（JSONL {mem['jsonl_bytes_per_record']} 字节）",
+        f"- 观测 {mem['n_observations']} 次 → 对比 {mem['n_compared_total']} 次，"
+        f"内存 records={mem['n_records_retained']}/{mem['max_records']}（已裁剪 {mem['records_trimmed']} 条），"
+        f"pending={mem['n_pending']}/{mem['max_pending']}（丢弃 {mem['pending_dropped']}）",
+        f"- tracemalloc 常驻 {mem['tracemalloc_current_mb']} MB（峰值 {mem['tracemalloc_peak_mb']} MB，"
+        f"单条保留记录约 {mem['retained_bytes_per_record']} 字节）",
+        f"- JSONL {mem['jsonl_bytes']}/{mem['log_max_bytes']} 字节（已写 {mem['log_lines_written']} 行，"
+        f"跳过 {mem['log_skipped']}，truncated={mem['log_truncated']}，"
+        f"约 {mem['jsonl_bytes_per_record']} 字节/行）；records_bounded={mem['records_bounded']}，"
+        f"log_bounded={mem['log_bounded']}",
         f"- observe 延迟 first500 p50/p95={mem['observe_ms_first500_p50_p95']} ms，"
         f"last500={mem['observe_ms_last500_p50_p95']} ms",
-        f"- 线性外推：{json.dumps(mem['projection'], ensure_ascii=False)}",
+        f"- 有界容量投影（不是线性无界增长）：{json.dumps(mem['projection'], ensure_ascii=False)}",
         "",
         "## 6. 纯 ONNX 推理稳定性",
         "",
@@ -688,6 +742,10 @@ def main(argv: list[str] | None = None) -> int:
         "val_conf_zeros_ax": ev["runtime_zeros_ax"]["mean_confidence"],
         "onnx_parity": report["onnx_parity"]["decoded_agreement"],
         "shadow_records": report["shadow_memory"]["n_records_retained"],
+        "shadow_records_cap": report["shadow_memory"]["max_records"],
+        "shadow_records_trimmed": report["shadow_memory"]["records_trimmed"],
+        "shadow_compared_total": report["shadow_memory"]["n_compared_total"],
+        "shadow_log_truncated": report["shadow_memory"]["log_truncated"],
         "shadow_retained_mb": report["shadow_memory"]["tracemalloc_current_mb"],
     }, ensure_ascii=False, indent=2))
     return 0
