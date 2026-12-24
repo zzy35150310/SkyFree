@@ -16,7 +16,7 @@
 - 帧编码器：4×4 patch stem + 2 个 depthwise-separable residual block（7×7 depthwise + 1×1 pointwise），保留 `4×4` 空间 token，而不是立刻全局平均池化。
 - 时序：8 帧 token 做可学习位置编码，接 2 层轻量 temporal attention（或 token-mixing MLP），再用 attention pooling 汇合到当前时刻。
 - 运动分支：保留现有 46 维运动特征，经 gated MLP 注入融合层；时间头仍直接接收运动嵌入。
-- 目标规模：250K（Pro）与 500K（Ultra）两档；输入/输出契约不变（8×64×64、dt、48 维 ui_state）。
+- 目标规模：250K 与 500K 两档（纯参数量命名）；输入/输出契约不变（8×64×64、dt、48 维 ui_state）。
 - 优点：比纯 Transformer 更省数据，空间结构保留更好，ONNX 算子成熟，适合 8GB 本机 MPS 训练。
 - 风险：depthwise 卷积在 MPS/ONNX 上的兼容与延迟需重新实测。
 
@@ -32,13 +32,13 @@
 
 ## 3. 推荐路线
 
-优先做 **方案 A：Depthwise ConvNeXt + Temporal Attention + Motion Branch**，先只落地 250K Pro 一档作为实验变体，与现有 `motion_250k` 在完全相同的 synthetic 10 轮配置下对比：
+优先做 **方案 A：Depthwise ConvNeXt + Temporal Attention + Motion Branch**，先只落地 250K 一档作为实验变体，与现有 `motion_250k` 在完全相同的 synthetic 10 轮配置下对比：
 
 1. 参数量控制在 230K–270K；
 2. 输出键与 shape 完全不变；
 3. batch=1 CPU/ONNX 中位延迟不超过现有 250K 的 1.5 倍（当前 ONNX 中位 `1.98ms`）；
 4. 先不替换运行时默认，先跑单测 + 10 轮 synthetic 筛选；
-5. 若 250K 有收益，再扩 500K Ultra；否则回到数据/标签问题。
+5. 若 250K 有收益，再扩 500K；否则回到数据/标签问题。
 
 ## 4. 待确认
 

@@ -41,18 +41,19 @@ def test_capacity_presets_exist_and_alias_resolves():
     )
 
 
-def test_model_lineup_brand_aliases_and_preferred_250k():
-    assert PREFERRED_TIER == "pro"
+def test_model_lineup_uses_parameter_sizes_and_prefers_250k():
+    assert PREFERRED_TIER == "250k"
     assert PREFERRED_VARIANT == "motion_250k"
-    assert MODEL_LINEUP["pro"]["recommended"] is True
+    assert MODEL_LINEUP["250k"]["recommended"] is True
     assert sum(1 for v in MODEL_LINEUP.values() if v["recommended"]) == 1
-    aliases = {"nano": "motion", "flash": "motion_100k", "pro": "motion_250k", "ultra": "motion_500k"}
-    for brand, variant in aliases.items():
-        assert MODEL_LINEUP[brand]["variant"] == variant
-        assert count_parameters(build_predictor(brand)) == count_parameters(
+    assert not any(key in MODEL_LINEUP for key in ("nano", "flash", "pro", "ultra"))
+    aliases = {"58k": "motion", "100k": "motion_100k", "250k": "motion_250k", "500k": "motion_500k"}
+    for tier, variant in aliases.items():
+        assert MODEL_LINEUP[tier]["variant"] == variant
+        assert count_parameters(build_predictor(tier)) == count_parameters(
             build_predictor(variant)
         )
-        assert count_parameters(build_predictor(brand)) == MODEL_LINEUP[brand]["params"]
+        assert count_parameters(build_predictor(tier)) == MODEL_LINEUP[tier]["params"]
 
 
 def test_capacity_ladder_parameter_targets_and_shapes():

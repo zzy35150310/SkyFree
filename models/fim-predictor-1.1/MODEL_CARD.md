@@ -5,26 +5,27 @@
 - 模型家族：SkyFree FIM Predictor 1.1
 - 版本标签：`1.1.0-synthetic-preview`
 - 许可证：MIT（继承仓库根目录 `LICENSE`）
-- 当前首选：**Pro-250K**（`motion_250k`，251,453 参数）
+- 当前首选：**250K**（`motion_250k`，251,453 参数）
+- 命名约定：只按参数量命名，不使用 Pro / Ultra 等品牌档位；后续直接往 1M 等更大参数继续加。
 
 > 本目录中的权重是**合成数据 10 轮筛选模型**，用于开源预览、接口验证和后续架构对比。它们不是生产级预测器，不能宣称真实世界准确率；真实人工标注当前仍为 0。
 
 ## 2. 模型矩阵
 
-| 档位 | 名称 | variant | 参数量 | ONNX 字节 | PT 文件 | ONNX 文件 | synthetic val joint_acc | synthetic val_loss | synthetic time MAE |
+| 参数量档位 | 名称 | variant | 参数量 | ONNX 字节 | PT 文件 | ONNX 文件 | synthetic val joint_acc | synthetic val_loss | synthetic time MAE |
 |---|---|---|---:|---:|---|---|---:|---:|---:|
-| Nano | FIM Predictor 1.1 Nano 58K | `motion` | 58,405 | 292,509 | `fim-predictor-1.1-nano-58k.pt` | `fim-predictor-1.1-nano-58k.onnx` | 0.175 | 4.540933 | 0.265169 |
-| Flash | FIM Predictor 1.1 Flash 100K | `motion_100k` | 101,901 | 466,334 | `fim-predictor-1.1-flash-100k.pt` | `fim-predictor-1.1-flash-100k.onnx` | 0.175 | 4.429164 | 0.264002 |
-| **Pro（首选）** | **FIM Predictor 1.1 Pro 250K** | `motion_250k` | **251,453** | 1,064,334 | `fim-predictor-1.1-pro-250k.pt` | `fim-predictor-1.1-pro-250k.onnx` | 0.265 | 3.955067 | 0.262725 |
-| Ultra | FIM Predictor 1.1 Ultra 500K | `motion_500k` | 498,517 | 2,052,370 | `fim-predictor-1.1-ultra-500k.pt` | `fim-predictor-1.1-ultra-500k.onnx` | 0.320 | 4.027976 | 0.265903 |
+| 58K | FIM Predictor 1.1 58K | `motion` | 58,405 | 292,509 | `fim-predictor-1.1-58k.pt` | `fim-predictor-1.1-58k.onnx` | 0.175 | 4.540933 | 0.265169 |
+| 100K | FIM Predictor 1.1 100K | `motion_100k` | 101,901 | 466,334 | `fim-predictor-1.1-100k.pt` | `fim-predictor-1.1-100k.onnx` | 0.175 | 4.429164 | 0.264002 |
+| **250K（首选）** | **FIM Predictor 1.1 250K** | `motion_250k` | **251,453** | 1,064,334 | `fim-predictor-1.1-250k.pt` | `fim-predictor-1.1-250k.onnx` | 0.265 | 3.955067 | 0.262725 |
+| 500K | FIM Predictor 1.1 500K | `motion_500k` | 498,517 | 2,052,370 | `fim-predictor-1.1-500k.pt` | `fim-predictor-1.1-500k.onnx` | 0.320 | 4.027976 | 0.265903 |
 
-模型可通过 `build_predictor("nano" | "flash" | "pro" | "ultra")` 或对应 variant 名称构建：
+模型可通过 `build_predictor("58k" | "100k" | "250k" | "500k")` 或对应 variant 名称构建：
 
 ```python
 from training.predictor.model_v1 import build_predictor, load_checkpoint
 
-model = build_predictor("pro")          # 250K 首选
-model, meta = load_checkpoint("models/fim-predictor-1.1/fim-predictor-1.1-pro-250k.pt")
+model = build_predictor("250k")          # 250K 首选
+model, meta = load_checkpoint("models/fim-predictor-1.1/fim-predictor-1.1-250k.pt")
 ```
 
 ## 3. 输入输出契约

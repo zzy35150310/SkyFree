@@ -2,7 +2,8 @@
   "family": "SkyFree FIM Predictor 1.1",
   "version": "1.1.0-synthetic-preview",
   "license": "MIT",
-  "preferred_tier": "pro-250k",
+  "naming": "按参数量命名，不使用 Pro/Ultra 等品牌档位；后续直接追加更大参数量模型。",
+  "preferred_tier": "250k",
   "preferred_variant": "motion_250k",
   "input": {
     "history": ["batch", 8, 64, 64],
@@ -37,13 +38,13 @@
   },
   "tiers": [
     {
-      "tier": "nano",
-      "title": "FIM Predictor 1.1 Nano 58K",
+      "tier": "58k",
+      "title": "FIM Predictor 1.1 58K",
       "variant": "motion",
       "parameters": 58405,
       "onnx_bytes": 292509,
-      "pt_file": "fim-predictor-1.1-nano-58k.pt",
-      "onnx_file": "fim-predictor-1.1-nano-58k.onnx",
+      "pt_file": "fim-predictor-1.1-58k.pt",
+      "onnx_file": "fim-predictor-1.1-58k.onnx",
       "recommended": false,
       "synthetic_val": {
         "joint_acc": 0.175,
@@ -52,13 +53,13 @@
       }
     },
     {
-      "tier": "flash",
-      "title": "FIM Predictor 1.1 Flash 100K",
+      "tier": "100k",
+      "title": "FIM Predictor 1.1 100K",
       "variant": "motion_100k",
       "parameters": 101901,
       "onnx_bytes": 466334,
-      "pt_file": "fim-predictor-1.1-flash-100k.pt",
-      "onnx_file": "fim-predictor-1.1-flash-100k.onnx",
+      "pt_file": "fim-predictor-1.1-100k.pt",
+      "onnx_file": "fim-predictor-1.1-100k.onnx",
       "recommended": false,
       "synthetic_val": {
         "joint_acc": 0.175,
@@ -67,13 +68,13 @@
       }
     },
     {
-      "tier": "pro",
-      "title": "FIM Predictor 1.1 Pro 250K",
+      "tier": "250k",
+      "title": "FIM Predictor 1.1 250K",
       "variant": "motion_250k",
       "parameters": 251453,
       "onnx_bytes": 1064334,
-      "pt_file": "fim-predictor-1.1-pro-250k.pt",
-      "onnx_file": "fim-predictor-1.1-pro-250k.onnx",
+      "pt_file": "fim-predictor-1.1-250k.pt",
+      "onnx_file": "fim-predictor-1.1-250k.onnx",
       "recommended": true,
       "synthetic_val": {
         "joint_acc": 0.265,
@@ -82,13 +83,13 @@
       }
     },
     {
-      "tier": "ultra",
-      "title": "FIM Predictor 1.1 Ultra 500K",
+      "tier": "500k",
+      "title": "FIM Predictor 1.1 500K",
       "variant": "motion_500k",
       "parameters": 498517,
       "onnx_bytes": 2052370,
-      "pt_file": "fim-predictor-1.1-ultra-500k.pt",
-      "onnx_file": "fim-predictor-1.1-ultra-500k.onnx",
+      "pt_file": "fim-predictor-1.1-500k.pt",
+      "onnx_file": "fim-predictor-1.1-500k.onnx",
       "recommended": false,
       "synthetic_val": {
         "joint_acc": 0.32,
