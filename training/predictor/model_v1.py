@@ -57,6 +57,10 @@ STATE_FEATURE_NAMES = (
 
 ARCH_STRUCTURED = "fim_predictor_1.0_structured_gru"
 ARCH_VISUAL = "fim_predictor_1.0_visual_gru"
+# 修复阶段 2：在原结构化 GRU 上显式加入帧间运动/指针轨迹特征，默认架构保持不变。
+ARCH_STRUCTURED_MOTION = "fim_predictor_1.0_structured_gru_motion"
+MOTION_FEATURE_DIM = 46
+MOTION_EMB_DIM = 16
 
 
 
@@ -177,15 +181,18 @@ class _FIMPredictorBase(nn.Module):
         last = seq_out[:, -1]
         return self.fusion(torch.cat([last, ctx], dim=1))
 
-    def _event_outputs(self, z: torch.Tensor) -> dict[str, torch.Tensor]:
-        time_raw = F.softplus(self.time_head(z)).squeeze(-1)
-        time_sigma = F.softplus(self.time_log_sigma_head(z)).squeeze(-1).clamp(0.02, 5.0)
+    def _event_outputs(
+        self, z: torch.Tensor, time_context: torch.Tensor | None = None,
+    ) -> dict[str, torch.Tensor]:
+        time_z = z if time_context is None else torch.cat([z, time_context], dim=1)
+        time_raw = F.softplus(self.time_head(time_z)).squeeze(-1)
+        time_sigma = F.softplus(self.time_log_sigma_head(time_z)).squeeze(-1).clamp(0.02, 5.0)
         return {
             "change_type": self.change_head(z),
             "component": self.component_head(z),
             "intent": self.intent_head(z),
             "time": time_raw,
-            "time_log_sigma": self.time_log_sigma_head(z).squeeze(-1),
+            "time_log_sigma": self.time_log_sigma_head(time_z).squeeze(-1),
             "time_sigma": time_sigma,
             "confidence_logit": self.confidence_head(z).squeeze(-1),
         }
@@ -252,6 +259,106 @@ class StructuredFIMPredictor(_FIMPredictorBase):
         return out
 
 
+class MotionStructuredFIMPredictor(StructuredFIMPredictor):
+    """修复阶段 2：显式帧间运动/指针轨迹特征 + 结构化 GRU。
+
+    背景：阶段 1 的 56K 模型把每帧经 CNN 全局池化成 48 维，微小指针位移被平均掉，
+    时间头预测塌缩为常数。本变体从 8 帧历史中直接计算帧差质心、速度与相对画面中心
+    的径向运动等 46 维低层运动特征，经 16 维小 MLP 注入融合层；不改变外部输入契约，
+    仍只接收 history/dt/ui_state，因此 ONNX 与运行时接口不变。
+    """
+
+    arch = ARCH_STRUCTURED_MOTION
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.motion_dim = MOTION_EMB_DIM
+        self.motion_encoder = nn.Sequential(
+            nn.Linear(MOTION_FEATURE_DIM, self.motion_dim),
+            nn.ReLU(inplace=True),
+        )
+        self.fusion = nn.Sequential(
+            nn.Linear(self.hidden + self.context_dim + self.motion_dim, 80),
+            nn.LayerNorm(80),
+            nn.ReLU(inplace=True),
+            nn.Dropout(self.dropout_rate),
+        )
+        # 时间头直接接收运动特征，避免 80 维融合向量把细粒度时间信号稀释掉。
+        self.time_head = nn.Linear(80 + self.motion_dim, 1)
+        self.time_log_sigma_head = nn.Linear(80 + self.motion_dim, 1)
+        coords = torch.linspace(-1.0, 1.0, SEQ_SIZE)
+        gy, gx = torch.meshgrid(coords, coords, indexing="ij")
+        self.register_buffer("motion_grid_x", gx.reshape(-1), persistent=False)
+        self.register_buffer("motion_grid_y", gy.reshape(-1), persistent=False)
+
+    def _motion_features(self, history: torch.Tensor) -> torch.Tensor:
+        diff = (history[:, 1:] - history[:, :-1]).abs()  # (B,7,64,64)
+        flat = diff.flatten(2)                           # (B,7,4096)
+        denom = flat.sum(dim=-1) + 1e-6
+        cx = (flat @ self.motion_grid_x) / denom          # (B,7)
+        cy = (flat @ self.motion_grid_y) / denom
+        mass = flat.mean(dim=-1)
+        log_mass = torch.log1p(mass * 100.0)
+        dx = cx[:, 1:] - cx[:, :-1]                       # (B,6)
+        dy = cy[:, 1:] - cy[:, :-1]
+        speed = torch.sqrt(dx * dx + dy * dy + 1e-9)
+        cur_x = cx[:, -1] + 0.5 * dx[:, -1]
+        cur_y = cy[:, -1] + 0.5 * dy[:, -1]
+        radius = torch.sqrt(cur_x * cur_x + cur_y * cur_y + 1e-9)
+        vx = dx.mean(dim=1)
+        vy = dy.mean(dim=1)
+        vnorm = torch.sqrt(vx * vx + vy * vy + 1e-9)
+        radial = (cur_x * vx + cur_y * vy) / (radius * vnorm + 1e-9)
+        speed_mean = speed.mean(dim=1)
+        speed_std = torch.sqrt(
+            ((speed - speed_mean.unsqueeze(1)) ** 2).mean(dim=1) + 1e-9
+        )
+        speed_trend = speed[:, -1] - speed[:, 0]
+        return torch.cat([
+            cx, cy, log_mass, dx, dy, speed,
+            cur_x.unsqueeze(1), cur_y.unsqueeze(1), radius.unsqueeze(1),
+            radial.unsqueeze(1), speed_mean.unsqueeze(1),
+            speed_std.unsqueeze(1), speed_trend.unsqueeze(1),
+        ], dim=1)
+
+    def _encode_both(
+        self,
+        history: torch.Tensor,
+        dt: torch.Tensor | None = None,
+        ui_state: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        history, dt_t, ui_t = self._check_inputs(history, dt, ui_state)
+        b, t, _, _ = history.shape
+        frames = history.reshape(b * t, 1, SEQ_SIZE, SEQ_SIZE)
+        emb = self.frame_encoder(frames).view(b, t, 48)
+        ctx = torch.cat([self.dt_encoder(dt_t), self.ui_encoder(ui_t)], dim=1)
+        ctx_seq = ctx.unsqueeze(1).expand(b, t, self.context_dim)
+        seq_out, _ = self.gru(torch.cat([emb, ctx_seq], dim=2))
+        last = seq_out[:, -1]
+        motion = self.motion_encoder(self._motion_features(history))
+        z = self.fusion(torch.cat([last, ctx, motion], dim=1))
+        return z, motion
+
+    def encode(
+        self,
+        history: torch.Tensor,
+        dt: torch.Tensor | None = None,
+        ui_state: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        return self._encode_both(history, dt=dt, ui_state=ui_state)[0]
+
+    def forward(
+        self,
+        history: torch.Tensor,
+        dt: torch.Tensor | None = None,
+        ui_state: torch.Tensor | None = None,
+    ) -> dict[str, torch.Tensor]:
+        z, motion = self._encode_both(history, dt=dt, ui_state=ui_state)
+        out = self._event_outputs(z, time_context=motion)
+        out["future_state"] = torch.sigmoid(self.state_head(z))
+        return out
+
+
 class VisualFeatureFIMPredictor(_FIMPredictorBase):
     """方案 A（对照）：Future State Head 直接预测 16×16 未来视觉特征。"""
 
@@ -281,6 +388,8 @@ FIMPredictorV1 = StructuredFIMPredictor
 
 def build_predictor(variant: str = "structured", **kwargs: Any) -> _FIMPredictorBase:
     key = variant.lower().strip()
+    if key in ("motion", "structured_motion", "structured_gru_motion", ARCH_STRUCTURED_MOTION):
+        return MotionStructuredFIMPredictor(**kwargs)
     if key in ("b", "structured", "structured_gru", ARCH_STRUCTURED):
         return StructuredFIMPredictor(**kwargs)
     if key in ("a", "visual", "visual_gru", ARCH_VISUAL):
@@ -382,8 +491,10 @@ def load_checkpoint(
 ) -> tuple[_FIMPredictorBase, dict[str, Any]]:
     ckpt = torch.load(path, map_location=map_location, weights_only=False)
     arch = ckpt.get("arch")
-    if arch == ARCH_STRUCTURED:
-        model: _FIMPredictorBase = StructuredFIMPredictor(**ckpt.get("model_config", {}))
+    if arch == ARCH_STRUCTURED_MOTION:
+        model: _FIMPredictorBase = MotionStructuredFIMPredictor(**ckpt.get("model_config", {}))
+    elif arch == ARCH_STRUCTURED:
+        model = StructuredFIMPredictor(**ckpt.get("model_config", {}))
     elif arch == ARCH_VISUAL:
         model = VisualFeatureFIMPredictor(**ckpt.get("model_config", {}))
     else:
@@ -394,8 +505,9 @@ def load_checkpoint(
 
 
 __all__ = [
-    "ARCH_STRUCTURED", "ARCH_VISUAL", "DEFAULT_UNCERTAINTY_THRESHOLD",
-    "FIMPredictorV1", "NUM_CHANGE", "NUM_COMPONENT", "NUM_INTENT",
+    "ARCH_STRUCTURED", "ARCH_STRUCTURED_MOTION", "ARCH_VISUAL",
+    "DEFAULT_UNCERTAINTY_THRESHOLD", "FIMPredictorV1",
+    "MOTION_FEATURE_DIM", "MotionStructuredFIMPredictor", "NUM_CHANGE", "NUM_COMPONENT", "NUM_INTENT",
     "SEQ_LEN", "SEQ_SIZE", "STATE_FEATURE_NAMES", "STRUCTURED_DIM",
     "StructuredFIMPredictor", "UI_DIM", "VISUAL_SIZE",
     "VisualFeatureFIMPredictor", "build_predictor", "compute_uncertainty",

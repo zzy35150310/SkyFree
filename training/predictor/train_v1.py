@@ -372,6 +372,7 @@ def run_training(
     latency_iters: int = 100,
     uncertainty_threshold: float = DEFAULT_UNCERTAINTY_THRESHOLD,
     export_onnx_flag: bool = True,
+    variant: str = "structured",
 ) -> dict[str, Any]:
     run = Path(run_dir).resolve()
     best_path = run / "fim_predictor_v1_best.pt"
@@ -400,7 +401,7 @@ def run_training(
     )
     val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=0)
 
-    model = build_predictor("structured")
+    model = build_predictor(variant)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
         optimizer, T_max=max(1, int(epochs)), eta_min=float(lr) * 0.05
@@ -420,6 +421,7 @@ def run_training(
         wait = int(payload.get("wait", 0))
 
     config = {
+        "variant": variant,
         "train_dirs": [str(Path(d).resolve()) for d in train_dirs],
         "val_dirs": [str(Path(d).resolve()) for d in val_dirs],
         "epochs": int(epochs), "start_epoch": int(start_epoch),
@@ -582,6 +584,8 @@ def run_training(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Train FIM Predictor 1.0 structured GRU (CPU)")
+    p.add_argument("--variant", default="structured",
+                   help="structured (default) or motion (stage-2 motion features)")
     p.add_argument("--run-dir", default=str(TRAINING_DIR / "outputs" / "predictor" / "v1_phase5_en"))
     p.add_argument("--train-dirs", nargs="+", default=[str(TRAINING_DIR / "data" / "predictor_mix_en")])
     p.add_argument("--val-dirs", nargs="+", default=[str(TRAINING_DIR / "data" / "predictor_mix_en")])
@@ -611,7 +615,7 @@ def main(argv: list[str] | None = None) -> int:
         min_delta=args.min_delta, threads=args.threads,
         max_train_samples=args.max_train_samples, max_val_samples=args.max_val_samples,
         resume=args.resume, onnx_iters=args.onnx_iters, latency_iters=args.latency_iters,
-        export_onnx_flag=not args.no_onnx,
+        export_onnx_flag=not args.no_onnx, variant=args.variant,
     )
     v = result["val"]
     b = result["baseline_persistence"]
