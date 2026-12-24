@@ -585,7 +585,7 @@ def run_training(
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Train FIM Predictor 1.0 structured GRU (CPU)")
     p.add_argument("--variant", default="structured",
-                   help="structured (default) or motion (stage-2 motion features)")
+                   help="structured (default), motion, or motion_100k / motion_250k / motion_500k")
     p.add_argument("--run-dir", default=str(TRAINING_DIR / "outputs" / "predictor" / "v1_phase5_en"))
     p.add_argument("--train-dirs", nargs="+", default=[str(TRAINING_DIR / "data" / "predictor_mix_en")])
     p.add_argument("--val-dirs", nargs="+", default=[str(TRAINING_DIR / "data" / "predictor_mix_en")])

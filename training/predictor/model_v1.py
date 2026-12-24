@@ -62,6 +62,29 @@ ARCH_STRUCTURED_MOTION = "fim_predictor_1.0_structured_gru_motion"
 MOTION_FEATURE_DIM = 46
 MOTION_EMB_DIM = 16
 
+# 容量阶梯（均为 motion 变体，保持外部输入/输出契约不变）：
+# 目标参数量约为 100K / 250K / 500K；实际参数量由测试锁定。
+MOTION_CAPACITY_PRESETS: dict[str, dict[str, Any]] = {
+    "motion_100k": {
+        "enc_channels": (24, 48, 64),
+        "hidden": 88,
+        "fusion_dim": 88,
+        "motion_dim": 16,
+    },
+    "motion_250k": {
+        "enc_channels": (32, 64, 96),
+        "hidden": 160,
+        "fusion_dim": 160,
+        "motion_dim": 24,
+    },
+    "motion_500k": {
+        "enc_channels": (40, 80, 128),
+        "hidden": 244,
+        "fusion_dim": 244,
+        "motion_dim": 32,
+    },
+}
+
 
 
 class _FIMPredictorBase(nn.Module):
@@ -75,52 +98,62 @@ class _FIMPredictorBase(nn.Module):
         hidden: int = 64,
         context_dim: int = 24,
         dropout: float = 0.1,
+        enc_channels: tuple[int, int, int] = (16, 32, 48),
+        fusion_dim: int = 80,
     ) -> None:
         super().__init__()
         self.ui_dim = int(ui_dim)
         self.hidden = int(hidden)
         self.context_dim = int(context_dim)
         self.dropout_rate = float(dropout)
+        self.enc_channels = tuple(int(c) for c in enc_channels)
+        self.fusion_dim = int(fusion_dim)
+        if len(self.enc_channels) != 3 or any(c <= 0 for c in self.enc_channels):
+            raise ValueError(f"enc_channels must be 3 positive ints, got {enc_channels!r}")
+        if self.fusion_dim <= 0:
+            raise ValueError(f"fusion_dim must be positive, got {fusion_dim!r}")
         if self.context_dim < 9:
             raise ValueError("context_dim must be >= 9 (8 dt + at least 1 ui)")
         dt_dim = 8
         ui_emb_dim = self.context_dim - dt_dim
+        c1, c2, c3 = self.enc_channels
+        self.frame_feat_dim = int(c3)
 
         self.frame_encoder = nn.Sequential(
-            nn.Conv2d(1, 16, 3, stride=2, padding=1, bias=False),   # 32
-            nn.BatchNorm2d(16),
+            nn.Conv2d(1, c1, 3, stride=2, padding=1, bias=False),   # 32
+            nn.BatchNorm2d(c1),
             nn.ReLU(inplace=True),
-            nn.Conv2d(16, 32, 3, stride=2, padding=1, bias=False),  # 16
-            nn.BatchNorm2d(32),
+            nn.Conv2d(c1, c2, 3, stride=2, padding=1, bias=False),  # 16
+            nn.BatchNorm2d(c2),
             nn.ReLU(inplace=True),
-            nn.Conv2d(32, 48, 3, stride=2, padding=1, bias=False),  # 8
-            nn.BatchNorm2d(48),
+            nn.Conv2d(c2, c3, 3, stride=2, padding=1, bias=False),  # 8
+            nn.BatchNorm2d(c3),
             nn.ReLU(inplace=True),
             nn.AdaptiveAvgPool2d(1),
-            nn.Flatten(),                                           # 48
+            nn.Flatten(),                                           # c3
         )
         self.dt_encoder = nn.Sequential(nn.Linear(1, dt_dim), nn.ReLU(inplace=True))
         self.ui_encoder = nn.Sequential(
             nn.Linear(self.ui_dim, ui_emb_dim), nn.ReLU(inplace=True),
         )
         self.gru = nn.GRU(
-            input_size=48 + self.context_dim,
+            input_size=self.frame_feat_dim + self.context_dim,
             hidden_size=self.hidden,
             num_layers=1,
             batch_first=True,
         )
         self.fusion = nn.Sequential(
-            nn.Linear(self.hidden + self.context_dim, 80),
-            nn.LayerNorm(80),
+            nn.Linear(self.hidden + self.context_dim, self.fusion_dim),
+            nn.LayerNorm(self.fusion_dim),
             nn.ReLU(inplace=True),
             nn.Dropout(self.dropout_rate),
         )
-        self.change_head = nn.Linear(80, NUM_CHANGE)
-        self.component_head = nn.Linear(80, NUM_COMPONENT)
-        self.intent_head = nn.Linear(80, NUM_INTENT)
-        self.time_head = nn.Linear(80, 1)
-        self.time_log_sigma_head = nn.Linear(80, 1)
-        self.confidence_head = nn.Linear(80, 1)
+        self.change_head = nn.Linear(self.fusion_dim, NUM_CHANGE)
+        self.component_head = nn.Linear(self.fusion_dim, NUM_COMPONENT)
+        self.intent_head = nn.Linear(self.fusion_dim, NUM_INTENT)
+        self.time_head = nn.Linear(self.fusion_dim, 1)
+        self.time_log_sigma_head = nn.Linear(self.fusion_dim, 1)
+        self.confidence_head = nn.Linear(self.fusion_dim, 1)
 
     def _check_inputs(
         self,
@@ -174,7 +207,7 @@ class _FIMPredictorBase(nn.Module):
         history, dt_t, ui_t = self._check_inputs(history, dt, ui_state)
         b, t, _, _ = history.shape
         frames = history.reshape(b * t, 1, SEQ_SIZE, SEQ_SIZE)
-        emb = self.frame_encoder(frames).view(b, t, 48)
+        emb = self.frame_encoder(frames).view(b, t, self.frame_feat_dim)
         ctx = torch.cat([self.dt_encoder(dt_t), self.ui_encoder(ui_t)], dim=1)
         ctx_seq = ctx.unsqueeze(1).expand(b, t, self.context_dim)
         seq_out, _ = self.gru(torch.cat([emb, ctx_seq], dim=2))
@@ -245,7 +278,7 @@ class StructuredFIMPredictor(_FIMPredictorBase):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.state_head = nn.Linear(80, STRUCTURED_DIM)
+        self.state_head = nn.Linear(self.fusion_dim, STRUCTURED_DIM)
 
     def forward(
         self,
@@ -270,22 +303,27 @@ class MotionStructuredFIMPredictor(StructuredFIMPredictor):
 
     arch = ARCH_STRUCTURED_MOTION
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, motion_dim: int = MOTION_EMB_DIM, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.motion_dim = MOTION_EMB_DIM
+        self.motion_dim = int(motion_dim)
+        if self.motion_dim <= 0:
+            raise ValueError(f"motion_dim must be positive, got {motion_dim!r}")
         self.motion_encoder = nn.Sequential(
             nn.Linear(MOTION_FEATURE_DIM, self.motion_dim),
             nn.ReLU(inplace=True),
         )
         self.fusion = nn.Sequential(
-            nn.Linear(self.hidden + self.context_dim + self.motion_dim, 80),
-            nn.LayerNorm(80),
+            nn.Linear(
+                self.hidden + self.context_dim + self.motion_dim,
+                self.fusion_dim,
+            ),
+            nn.LayerNorm(self.fusion_dim),
             nn.ReLU(inplace=True),
             nn.Dropout(self.dropout_rate),
         )
-        # 时间头直接接收运动特征，避免 80 维融合向量把细粒度时间信号稀释掉。
-        self.time_head = nn.Linear(80 + self.motion_dim, 1)
-        self.time_log_sigma_head = nn.Linear(80 + self.motion_dim, 1)
+        # 时间头直接接收运动特征，避免融合向量把细粒度时间信号稀释掉。
+        self.time_head = nn.Linear(self.fusion_dim + self.motion_dim, 1)
+        self.time_log_sigma_head = nn.Linear(self.fusion_dim + self.motion_dim, 1)
         coords = torch.linspace(-1.0, 1.0, SEQ_SIZE)
         gy, gx = torch.meshgrid(coords, coords, indexing="ij")
         self.register_buffer("motion_grid_x", gx.reshape(-1), persistent=False)
@@ -330,7 +368,7 @@ class MotionStructuredFIMPredictor(StructuredFIMPredictor):
         history, dt_t, ui_t = self._check_inputs(history, dt, ui_state)
         b, t, _, _ = history.shape
         frames = history.reshape(b * t, 1, SEQ_SIZE, SEQ_SIZE)
-        emb = self.frame_encoder(frames).view(b, t, 48)
+        emb = self.frame_encoder(frames).view(b, t, self.frame_feat_dim)
         ctx = torch.cat([self.dt_encoder(dt_t), self.ui_encoder(ui_t)], dim=1)
         ctx_seq = ctx.unsqueeze(1).expand(b, t, self.context_dim)
         seq_out, _ = self.gru(torch.cat([emb, ctx_seq], dim=2))
@@ -366,7 +404,7 @@ class VisualFeatureFIMPredictor(_FIMPredictorBase):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.state_head = nn.Linear(80, VISUAL_SIZE * VISUAL_SIZE)
+        self.state_head = nn.Linear(self.fusion_dim, VISUAL_SIZE * VISUAL_SIZE)
 
     def forward(
         self,
@@ -390,6 +428,18 @@ def build_predictor(variant: str = "structured", **kwargs: Any) -> _FIMPredictor
     key = variant.lower().strip()
     if key in ("motion", "structured_motion", "structured_gru_motion", ARCH_STRUCTURED_MOTION):
         return MotionStructuredFIMPredictor(**kwargs)
+    if key in ("100k", "motion_100k", "motion-100k"):
+        cfg = dict(MOTION_CAPACITY_PRESETS["motion_100k"])
+        cfg.update(kwargs)
+        return MotionStructuredFIMPredictor(**cfg)
+    if key in ("250k", "motion_250k", "motion-250k"):
+        cfg = dict(MOTION_CAPACITY_PRESETS["motion_250k"])
+        cfg.update(kwargs)
+        return MotionStructuredFIMPredictor(**cfg)
+    if key in ("500k", "motion_500k", "motion-500k"):
+        cfg = dict(MOTION_CAPACITY_PRESETS["motion_500k"])
+        cfg.update(kwargs)
+        return MotionStructuredFIMPredictor(**cfg)
     if key in ("b", "structured", "structured_gru", ARCH_STRUCTURED):
         return StructuredFIMPredictor(**kwargs)
     if key in ("a", "visual", "visual_gru", ARCH_VISUAL):
@@ -472,6 +522,9 @@ def save_checkpoint(
             "hidden": model.hidden,
             "context_dim": model.context_dim,
             "dropout": model.dropout_rate,
+            "enc_channels": list(model.enc_channels),
+            "fusion_dim": model.fusion_dim,
+            **({"motion_dim": model.motion_dim} if isinstance(model, MotionStructuredFIMPredictor) else {}),
         },
         "classes": {
             "change_type": CHANGE_TYPES,
@@ -507,7 +560,8 @@ def load_checkpoint(
 __all__ = [
     "ARCH_STRUCTURED", "ARCH_STRUCTURED_MOTION", "ARCH_VISUAL",
     "DEFAULT_UNCERTAINTY_THRESHOLD", "FIMPredictorV1",
-    "MOTION_FEATURE_DIM", "MotionStructuredFIMPredictor", "NUM_CHANGE", "NUM_COMPONENT", "NUM_INTENT",
+    "MOTION_CAPACITY_PRESETS", "MOTION_FEATURE_DIM", "MotionStructuredFIMPredictor",
+    "NUM_CHANGE", "NUM_COMPONENT", "NUM_INTENT",
     "SEQ_LEN", "SEQ_SIZE", "STATE_FEATURE_NAMES", "STRUCTURED_DIM",
     "StructuredFIMPredictor", "UI_DIM", "VISUAL_SIZE",
     "VisualFeatureFIMPredictor", "build_predictor", "compute_uncertainty",
