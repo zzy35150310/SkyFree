@@ -30,7 +30,7 @@ uv run python scripts/agent_pipeline_smoke.py  # 连续视频小模型 + 子智�
 - FIM v2：610K 参数（残差+SE+显式运动差分），合成+真实截图背景混合训练；纯合成 val joint 1.000、全真实背景困难集 joint 0.998（旧版 0.798）；ONNX CPU 1.57ms/帧；运行时默认**按需推理**（不常驻、无后台线程，只在观察时有变化才裁一小片 128×128 跑一次，见 `docs/fim.md`）
 - 原生 daemon：`cd native && swift build`（ScreenCaptureKit / AX / CGEvent / 热键）
 - 菜单栏 App：`cd apps/macos && swift build`
-- 训练：`cd training && uv sync --extra dev && uv run pytest`（63 tests；FIM Predictor 阶段三/四/五/六见 `docs/FIM-Predictor-1.0-阶段3-数据采集与自动标注报告.md`、`docs/FIM-Predictor-1.0-阶段4-模型设计.md`、`docs/FIM-Predictor-1.0-阶段5-训练与优化报告.md`、`docs/FIM-Predictor-1.0-阶段6-真实世界测试报告.md`）
+- 训练：`cd training && uv sync --extra dev && uv run pytest`（63 tests；FIM Predictor 阶段三/四/五/六/七见 `docs/FIM-Predictor-1.0-阶段3-数据采集与自动标注报告.md`、`docs/FIM-Predictor-1.0-阶段4-模型设计.md`、`docs/FIM-Predictor-1.0-阶段5-训练与优化报告.md`、`docs/FIM-Predictor-1.0-阶段6-真实世界测试报告.md`、`docs/FIM-Predictor-1.0-阶段7-接入SkyFree报告.md`）
 - 评测：`uv run pytest evals/tests`（23 tests）
 - 真实 DeepSeek：`export DEEPSEEK_API_KEY=... && uv run python scripts/deepseek_smoke.py`
 - 真实闭环：`uv run python scripts/real_task_demo.py` 实测 PASS（计算器 12*34=408，截屏 + AX 验收）；`--task textedit` 亦通过；fake daemon 单测 `uv run pytest services/agent/tests/test_real_loop.py`（9 tests）；详见 `docs/real-loop.md`
@@ -42,9 +42,10 @@ uv run python scripts/agent_pipeline_smoke.py  # 连续视频小模型 + 子智�
 - 打包：`./scripts/build_dmg.sh` 生成 `dist/SkyFree.app` 与 `dist/SkyFree-0.1.0.dmg`（adhoc 签名）
 - 输入快捷键：主窗口输入框 **回车直接发送**、Shift+回车换行、**长按空格说话**（松开发送，轻点仍是空格；中文输入法组字时不拦截）；走 daemon `voice_start/voice_partial/voice_stop` 实时识别
 - 连续视频小模型：`runtime/video_stream.py` 后台 2fps 连续采样 → 帧差分 + 本地意图标签 → 时间线文本 + 抽帧条图片喂给大模型，`docs/video-stream.md`
-- **FIM Predictor 1.0 已接入**：`runtime/fim_predictor_runtime.py` 按需读取整屏最近 8 帧，输出未来 1 秒的 change/component/intent/time/confidence（影子模式，仅作 planner 参考，不直接执行动作）；`general_runner` 默认开启，`--no-predictor` 可关；MCP 插件新增 `fim_predict` 工具，见 `docs/fim-predictor-runtime.md`
+- **FIM Predictor 1.0 已接入（阶段七）**：`runtime/fim_predictor_v1.py`（v1 结构化 GRU，ONNX Runtime 优先、PyTorch 回退，懒加载/失败降级/可关闭）+ `runtime/fim_runtime_api.py`（统一 payload `skyfree.fim.unified.v1`，影子模式、预测无执行权限、动作键剥离、PolicyEngine 审核不变）+ `ShadowComparisonTracker`（预测 vs 1 秒后 weak_label 差异 JSONL，只追加不覆盖）；`runtime/fim_predictor_runtime.py` 旧 proto 仍保留兼容；`general_runner` 默认 v1，支持 `--predictor-backend {auto,onnx,torch,off}`/`--predictor-onnx`/`--predictor-shadow-log`/`--no-predictor`；MCP `fim_predict` 工具切到 v1 并返回 shadow/safety 字段，见 `docs/FIM-Predictor-1.0-阶段7-接入SkyFree报告.md`
 - **FIM Predictor 1.0 阶段四/五**：选定 56,341 参数结构化 GRU（`training/predictor/model_v1.py`、`train_v1.py`），在 `predictor_mix_en` **synthetic** 数据上完成 8 轮 CPU 训练、Persistence 对比、ONNX 导出（238,391 字节，CPU 单线程 median 0.8962ms）与断点续训测试；指标仅代表 synthetic baseline，不是真实准确率
 - **FIM Predictor 1.0 阶段六**：新增 `training/predictor/benchmark_v1.py` 真实评测系统（按 `human`/`weak_label` 分组、分应用、每类误报率、混淆矩阵、预测提前量、延迟/12s 资源采样、错误样本报告）；当前仅 1 条真实弱标注样本（`status=insufficient_real_samples`），synthetic 模型在真实静态样本上出现高置信度误报（confidence 0.959、ECE 0.944），不能当真实准确率；屏幕不可共享导致新 Session 采集失败，待复录
+- **FIM Predictor 1.0 阶段七接入**：`runtime/fim_predictor_v1.py` 支持 ONNX Runtime（主 `.venv` 已装 onnxruntime 1.32.0）与 PyTorch 双后端，正式 v1 产物合成测试帧上 Torch/ONNX 输出差 `0.0`，端到端 observe median Torch `0.9977ms` / ONNX `1.0525ms`；`FIMRuntime` 统一接口保持 FIM v2 与 Predictor 独立运行，Predictor 关闭/加载失败不影响 FIM v2；预测输出无执行权限且动作键会被剥离，`PolicyEngine` 安控不变；`ShadowComparisonTracker` 对比真实帧 weak_label 并追加 JSONL（不是人工标签，不能当真实准确率）；runtime+services tests `283 passed, 1 skipped`，训练侧 `63 passed`
 - 大模型多子智能体：`services/agent/subagents.py` 默认并行派发 ax/vision/motion/risk 四个侦察子智能体，Lead 可 `spawn` 追加临时子智能体，`docs/subagents.md`
 - 本地回退：DeepSeek 余额不足/401/网络不通时自动切换到本机 Ollama（优先 `qwen3:0.6b`，`SKYFREE_OLLAMA_MODEL` 可覆盖），全程离线可用
 

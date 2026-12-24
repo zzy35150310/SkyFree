@@ -373,6 +373,12 @@ class OnDemandVideoAdapter:
         self.digest_calls = 0
 
     def digest(self, strip_path: Path | str | None = None) -> dict[str, Any]:
+        from runtime.fim_runtime_api import (  # lazy: keep this module import light
+            build_unified_payload,
+            format_future_prediction,
+            sanitize_future_for_prompt,
+        )
+
         self.digest_calls += 1
         image = self._image_provider()
         if image is None:
@@ -380,6 +386,7 @@ class OnDemandVideoAdapter:
                 "summary": "按需 FIM：本次没有截图，跳过分析",
                 "frames": 0, "changes": 0, "duration_s": 0.0, "timeline": [],
                 "last_intent": "idle", "strip_path": None, "on_demand": True, "fim": None,
+                "future": None, "unified": build_unified_payload(None, None),
             }
         snap = self._ax_provider() if self._ax_provider is not None else None
         ax_vec = ax_features_from_snapshot(snap, self._prev_snapshot)
@@ -390,13 +397,8 @@ class OnDemandVideoAdapter:
                 future = self.predictor.observe(image)
             except Exception as exc:  # noqa: BLE001 - future prediction is best-effort context
                 future = {"error": f"{type(exc).__name__}: {exc}"}
-        future_line = ""
-        if future is not None:
-            try:
-                from runtime.fim_predictor_runtime import format_future
-                future_line = format_future(future)
-            except Exception:
-                future_line = ""
+            future = sanitize_future_for_prompt(future)
+        future_line = format_future_prediction(future) if future is not None else ""
         res = self.fim.analyze(image, ax=ax_vec)
         self.last_result = res
         if not res or not res.get("changed"):
@@ -408,6 +410,7 @@ class OnDemandVideoAdapter:
                 "frames": 0, "changes": 0, "duration_s": 0.0, "timeline": [],
                 "last_intent": "idle", "strip_path": None, "on_demand": True,
                 "fim": res, "future": future,
+                "unified": build_unified_payload(res, future),
             }
         region_cn = describe_region(res.get("region"))
         ratio_pct = float(res.get("change_ratio", 0.0)) * 100.0
@@ -439,6 +442,7 @@ class OnDemandVideoAdapter:
             "summary": summary, "frames": 1, "changes": 1, "duration_s": 0.0,
             "timeline": timeline, "last_intent": last_intent, "strip_path": None,
             "on_demand": True, "fim": res, "future": future,
+            "unified": build_unified_payload(res, future),
         }
 
     def close(self) -> None:

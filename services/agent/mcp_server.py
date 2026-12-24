@@ -277,14 +277,16 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "fim_predict",
-        "description": "Capture the current screen and run the local FIM Predictor 1.0 model (future 1s UI change prediction: change_type/component/intent/time_to_change/confidence). Captures `frames` screenshots (max 16) spaced by interval_ms to build the 8-frame history; pass frames=8 for a full history. Runs fully on-device; shadow/reference only, never executes actions.",
+        "description": "Capture the current screen and run the local FIM Predictor 1.0 v1 model (structured GRU, future 1s UI change prediction: change_type/component/intent/time_to_change/confidence/uncertainty_flag). Captures `frames` screenshots (max 16) spaced by interval_ms to build the 8-frame history; pass frames=8 for a full history. Supports ONNX Runtime (auto -> PyTorch fallback). Shadow/reference ONLY: never produces or executes actions, and all real actions still require PolicyEngine/Guardian review. The v1 checkpoint was trained on synthetic data only; real-world accuracy is unverified.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "frames": {"type": "integer", "default": 1, "description": "Total screenshots to capture (8 gives a full history window)."},
                 "interval_ms": {"type": "integer", "default": 0, "description": "Delay between captures in milliseconds."},
                 "dt": {"type": "number", "default": 1.0, "description": "Prediction horizon in seconds."},
-                "checkpoint": {"type": "string", "description": "Optional predictor checkpoint path."},
+                "checkpoint": {"type": "string", "description": "Optional v1 predictor checkpoint path."},
+                "onnx": {"type": "string", "description": "Optional v1 ONNX model path."},
+                "backend": {"type": "string", "enum": ["auto", "onnx", "torch", "off"], "default": "auto", "description": "Inference backend; auto prefers ONNX Runtime and falls back to PyTorch."},
             },
         },
     },
@@ -390,10 +392,22 @@ class MCPServer:
             return {"content": [_text_content(f"waited {ms}ms")]}
         if name == "fim_predict":
             from PIL import Image
-            from runtime.fim_predictor_runtime import FuturePredictor
+            from runtime.fim_predictor_v1 import V1PredictorRuntime
+            from runtime.fim_runtime_api import shadow_safety_block
 
+            backend = str(args.get("backend") or "auto").lower().strip()
+            if backend == "off":
+                payload = {
+                    "frames_captured": 0, "interval_ms": 0, "screen": {},
+                    "result": None, "disabled": True, "safety": shadow_safety_block(),
+                }
+                return {"content": [_text_content(json.dumps(payload, ensure_ascii=False))]}
             if self.predictor is None:
-                self.predictor = FuturePredictor(checkpoint=args.get("checkpoint") or None)
+                self.predictor = V1PredictorRuntime(
+                    checkpoint=args.get("checkpoint") or None,
+                    onnx_path=args.get("onnx") or None,
+                    backend=backend,
+                )
             frames = max(1, min(16, int(args.get("frames", 1) or 1)))
             interval_ms = max(0, min(2000, int(args.get("interval_ms", 0) or 0)))
             dt = float(args.get("dt", 1.0))
@@ -416,6 +430,10 @@ class MCPServer:
                 "interval_ms": interval_ms,
                 "screen": meta,
                 "result": result,
+                "shadow_mode": True,
+                "may_execute": False,
+                "requires_policy_review": True,
+                "safety": shadow_safety_block(),
             }
             return {
                 "content": [_text_content(json.dumps(payload, ensure_ascii=False))],

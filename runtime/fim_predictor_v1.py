@@ -1,0 +1,747 @@
+"""FIM Predictor 1.0（阶段四/五选定的 v1 结构化 GRU）运行时封装。
+
+与旧 ``runtime/fim_predictor_runtime.py``（synthetic smoke 原型）的区别：
+  * 使用阶段五训练出的 ``fim_predictor_1.0_structured_gru`` checkpoint / ONNX；
+  * 输入：最近 8 帧 64×64 归一化灰度历史 + dt + 可选 48 维 ui_state；
+  * 输出：8 维结构化未来状态、change_type / component / intent、time_to_change、
+    time_sigma、confidence、uncertainty_score / uncertainty_flag；
+  * 支持 ONNX Runtime（默认优先）与 PyTorch 两种后端；加载失败/ONNX 推理异常时
+    自动回退到另一后端，最终失败只返回 error dict，不影响 FIM v2 与任务主流程；
+  * **影子模式（Shadow Mode）**：结果只做观察/参考，不控制鼠标键盘，也不产生可执行动作；
+  * 可将每次预测与 1 秒后真实帧的 **weak_label（auto_diff）** 做差异对比并追加写入 JSONL。
+
+注意：阶段五 checkpoint 仅在 synthetic 数据上训练；阶段六真实 1 样本评测出现高置信度
+误报。因此这里的输出不是经过验证的真实世界准确率，运行时只作参考上下文。
+"""
+from __future__ import annotations
+
+import json
+import math
+import sys
+import time
+from collections import deque
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_V1_DIR = REPO_ROOT / "training" / "outputs" / "predictor" / "v1_phase5_en"
+DEFAULT_V1_CHECKPOINT = DEFAULT_V1_DIR / "fim_predictor_v1_best.pt"
+DEFAULT_V1_ONNX = DEFAULT_V1_DIR / "fim_predictor_v1.onnx"
+
+ARCH_V1 = "fim_predictor_1.0_structured_gru"
+SEQ_LEN = 8
+SEQ_SIZE = 64
+UI_DIM = 48
+STATE_DIM = 8
+DEFAULT_DT = 1.0
+DEFAULT_UNCERTAINTY_THRESHOLD = 0.55
+SHADOW_HORIZON_S = 1.0
+SHADOW_SCHEMA = "skyfree.predictor.shadow.v1"
+
+ONNX_INPUT_NAMES = ["history", "dt", "ui_state"]
+ONNX_OUTPUT_NAMES = [
+    "future_state", "change_type_logits", "component_logits",
+    "intent_logits", "time_to_change", "time_sigma", "confidence_logit",
+]
+
+_DEFAULT_STATE_FEATURE_NAMES = (
+    "changed_ratio", "mean_abs_diff", "bright_ratio", "dark_ratio",
+    "brightness_delta", "contrast_delta", "layout_shift", "center_change",
+)
+
+_DATA_SOURCE_NOTE = (
+    "checkpoint trained on synthetic data only (phase 5); phase 6 real n=1 weak-label "
+    "evaluation showed high-confidence false positive; NOT validated real-world accuracy"
+)
+
+
+def _norm(arr: np.ndarray) -> np.ndarray:
+    return (arr.astype(np.float32) / 255.0 - 0.5) / 0.5
+
+
+def _preprocess(image: Image.Image, size: int = SEQ_SIZE) -> np.ndarray:
+    gray = image.convert("L").resize((size, size), Image.BILINEAR)
+    return _norm(np.asarray(gray, dtype=np.uint8))
+
+
+def _class_names() -> tuple[list[str], list[str], list[str]]:
+    try:
+        from training.synth import CHANGE_TYPES, COMPONENTS, INTENTS  # type: ignore
+    except Exception:  # pragma: no cover - fallback when sys.path is not prepared
+        if str(REPO_ROOT) not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT))
+        from training.synth import CHANGE_TYPES, COMPONENTS, INTENTS  # type: ignore
+    return list(CHANGE_TYPES), list(COMPONENTS), list(INTENTS)
+
+
+def _state_feature_names() -> list[str]:
+    try:
+        from training.predictor.model_v1 import STATE_FEATURE_NAMES  # type: ignore
+        return list(STATE_FEATURE_NAMES)
+    except Exception:  # pragma: no cover
+        return list(_DEFAULT_STATE_FEATURE_NAMES)
+
+
+def _softmax(x: np.ndarray) -> np.ndarray:
+    x = np.asarray(x, dtype=np.float32)
+    x = x - x.max(axis=-1, keepdims=True)
+    e = np.exp(x)
+    return e / np.clip(e.sum(axis=-1, keepdims=True), 1e-12, None)
+
+
+def _norm_entropy(logits: np.ndarray) -> np.ndarray:
+    p = _softmax(logits)
+    n = p.shape[-1]
+    ent = -(p * np.log(np.clip(p, 1e-9, None))).sum(axis=-1)
+    return np.clip(ent / float(math.log(float(n))), 0.0, 1.0)
+
+
+def decode_onnx_outputs(
+    outputs: list[np.ndarray],
+    *,
+    threshold: float = DEFAULT_UNCERTAINTY_THRESHOLD,
+) -> dict[str, Any]:
+    """把 ONNX 输出的 7 个 tensor 解码成与 ``model_v1.compute_uncertainty`` 一致的字段。"""
+    if len(outputs) != len(ONNX_OUTPUT_NAMES):
+        raise ValueError(f"expected {len(ONNX_OUTPUT_NAMES)} onnx outputs, got {len(outputs)}")
+    future_state = np.asarray(outputs[0], dtype=np.float32).reshape(-1)
+    change_logits = np.asarray(outputs[1], dtype=np.float32).reshape(1, -1)
+    component_logits = np.asarray(outputs[2], dtype=np.float32).reshape(1, -1)
+    intent_logits = np.asarray(outputs[3], dtype=np.float32).reshape(1, -1)
+    time_arr = np.asarray(outputs[4], dtype=np.float32).reshape(-1)
+    sigma_arr = np.asarray(outputs[5], dtype=np.float32).reshape(-1)
+    conf_logit = np.asarray(outputs[6], dtype=np.float32).reshape(-1)
+
+    change_p = _softmax(change_logits)[0]
+    component_p = _softmax(component_logits)[0]
+    intent_p = _softmax(intent_logits)[0]
+    change_idx = int(np.argmax(change_p))
+    component_idx = int(np.argmax(component_p))
+    intent_idx = int(np.argmax(intent_p))
+
+    event_entropy = float(
+        (_norm_entropy(change_logits)[0] + _norm_entropy(component_logits)[0]
+         + _norm_entropy(intent_logits)[0]) / 3.0
+    )
+    max_probs = float(
+        (float(change_p.max()) + float(component_p.max()) + float(intent_p.max())) / 3.0
+    )
+    sigmoid_conf = float(1.0 / (1.0 + math.exp(-float(conf_logit[0]))))
+    confidence = float(np.clip(0.5 * sigmoid_conf + 0.5 * max_probs, 0.0, 1.0))
+    time_val = max(0.0, float(time_arr[0]))
+    time_sigma = float(np.clip(float(sigma_arr[0]), 0.02, 5.0))
+    time_unc = float(np.clip(time_sigma / (max(time_val, 1e-3) + time_sigma + 1e-6), 0.0, 1.0))
+    score = float(np.clip(
+        0.55 * event_entropy + 0.25 * (1.0 - confidence) + 0.20 * time_unc,
+        0.0, 1.0,
+    ))
+    return {
+        "future_state": future_state,
+        "change_type_idx": change_idx,
+        "component_idx": component_idx,
+        "intent_idx": intent_idx,
+        "change_type_prob": float(change_p[change_idx]),
+        "component_prob": float(component_p[component_idx]),
+        "intent_prob": float(intent_p[intent_idx]),
+        "time_to_change": time_val,
+        "time_sigma": time_sigma,
+        "confidence": confidence,
+        "uncertainty_score": score,
+        "uncertainty_flag": bool(score > float(threshold)),
+        "event_entropy": event_entropy,
+    }
+
+
+class ShadowComparisonTracker:
+    """记录影子模式预测与 1 秒后真实帧 weak_label（auto_diff）的差异。
+
+    * 真实结果不是人工标签，记录里明确写 ``actual_label_source=weak_label_auto_diff``；
+    * 只追加写入 JSONL，不覆盖已有文件；写出失败不影响预测；
+    * 全部指标只是弱标签对齐诊断，不能当真实世界准确率。
+    """
+
+    def __init__(self, horizon_s: float = SHADOW_HORIZON_S,
+                 log_path: str | Path | None = None) -> None:
+        self.horizon_s = float(horizon_s)
+        self.log_path = Path(log_path) if log_path else None
+        self._pending: deque[dict[str, Any]] = deque()
+        self.records: list[dict[str, Any]] = []
+        self.n_predicted = 0
+        self.log_errors = 0
+        self.last_log_error: str | None = None
+
+    @staticmethod
+    def _small(image: Image.Image) -> Image.Image:
+        return image.convert("L").resize((SEQ_SIZE, SEQ_SIZE), Image.BILINEAR)
+
+    @staticmethod
+    def _compact_prediction(pred: dict[str, Any]) -> dict[str, Any]:
+        keys = (
+            "arch", "backend", "change_type", "component", "intent",
+            "change_type_prob", "component_prob", "intent_prob",
+            "time_to_change", "time_sigma", "confidence",
+            "uncertainty_score", "uncertainty_flag",
+        )
+        out = {k: pred.get(k) for k in keys}
+        state = pred.get("future_state")
+        if isinstance(state, (list, tuple, np.ndarray)):
+            out["future_state"] = [round(float(v), 6) for v in np.asarray(state).reshape(-1)]
+        return out
+
+    def add_prediction(self, ts: float, image: Image.Image | None, prediction: dict[str, Any]) -> None:
+        if image is None or not isinstance(prediction, dict) or prediction.get("error"):
+            return
+        self.n_predicted += 1
+        self._pending.append({
+            "ts": float(ts),
+            "image": self._small(image),
+            "prediction": self._compact_prediction(prediction),
+        })
+
+    def observe(self, ts: float, image: Image.Image | None) -> list[dict[str, Any]]:
+        """新帧到达时结算已到期的待比较预测，返回本次新生成的对比记录。"""
+        if image is None:
+            return []
+        now = float(ts)
+        cur_small = self._small(image)
+        created: list[dict[str, Any]] = []
+        while self._pending and (now - self._pending[0]["ts"]) >= self.horizon_s - 1e-6:
+            item = self._pending.popleft()
+            rec = self._compare(item, now, cur_small)
+            self.records.append(rec)
+            created.append(rec)
+            self._append_log(rec)
+        return created
+
+    def _compare(self, item: dict[str, Any], now: float, cur_small: Image.Image) -> dict[str, Any]:
+        pred = item["prediction"]
+        elapsed = now - item["ts"]
+        try:
+            from training.predictor.build_dataset import auto_diff_labels  # type: ignore
+            from training.predictor.structured_state import structured_state_target  # type: ignore
+            if str(REPO_ROOT) not in sys.path:
+                sys.path.insert(0, str(REPO_ROOT))
+            actual = auto_diff_labels(item["image"], cur_small)
+            actual_state = structured_state_target(item["image"], cur_small)
+            actual_error = None
+        except Exception as exc:  # noqa: BLE001 - comparison is diagnostic only
+            actual = {
+                "future_change_type": "unknown", "future_component": "unknown",
+                "future_intent": "unknown", "label_confidence": 0.0, "diff": {},
+            }
+            actual_state = np.zeros(STATE_DIM, dtype=np.float32)
+            actual_error = f"{type(exc).__name__}: {exc}"
+
+        pred_state = np.asarray(pred.get("future_state") or [], dtype=np.float32)
+        if pred_state.size == actual_state.size and pred_state.size > 0:
+            state_mse = float(np.mean((pred_state - actual_state) ** 2))
+        else:
+            state_mse = None
+
+        pred_changed = str(pred.get("change_type")) != "none"
+        actual_changed = str(actual.get("future_change_type")) != "none"
+        time_abs_error = None
+        if actual_changed:
+            try:
+                time_abs_error = abs(float(pred.get("time_to_change") or 0.0) - float(elapsed))
+            except Exception:
+                time_abs_error = None
+
+        comparison: dict[str, Any] = {
+            "predicted_changed": pred_changed,
+            "actual_changed": actual_changed,
+            "change_detection_correct": pred_changed == actual_changed,
+            "event_match": str(pred.get("change_type")) == str(actual.get("future_change_type")),
+            "intent_match": str(pred.get("intent")) == str(actual.get("future_intent")),
+            "false_positive": bool(pred_changed and not actual_changed),
+            "false_negative": bool(not pred_changed and actual_changed),
+            "state_mse": round(state_mse, 6) if state_mse is not None else None,
+            "time_abs_error": round(time_abs_error, 4) if time_abs_error is not None else None,
+            "confidence": pred.get("confidence"),
+            "uncertainty_score": pred.get("uncertainty_score"),
+            "uncertainty_flag": pred.get("uncertainty_flag"),
+        }
+        rec: dict[str, Any] = {
+            "schema": SHADOW_SCHEMA,
+            "ts": round(now, 6),
+            "prediction_ts": round(item["ts"], 6),
+            "elapsed_s": round(elapsed, 4),
+            "horizon_s": self.horizon_s,
+            "prediction": pred,
+            "actual": {
+                "future_change_type": actual.get("future_change_type"),
+                "future_component": actual.get("future_component"),
+                "future_intent": actual.get("future_intent"),
+                "label_confidence": actual.get("label_confidence"),
+                "diff": actual.get("diff"),
+                "state": [round(float(v), 6) for v in actual_state.reshape(-1)],
+                "state_feature_names": list(_DEFAULT_STATE_FEATURE_NAMES),
+                "error": actual_error,
+            },
+            "comparison": comparison,
+            "actual_label_source": "weak_label_auto_diff",
+            "note": (
+                "actual is weak auto_diff label from real frame difference, NOT human "
+                "ground truth; shadow mode only"
+            ),
+        }
+        return rec
+
+    def _append_log(self, rec: dict[str, Any]) -> None:
+        if self.log_path is None:
+            return
+        try:
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.log_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        except Exception as exc:  # noqa: BLE001
+            self.log_errors += 1
+            self.last_log_error = f"{type(exc).__name__}: {exc}"
+
+    def summary(self) -> dict[str, Any]:
+        recs = self.records
+        n = len(recs)
+        base: dict[str, Any] = {
+            "n_predicted": self.n_predicted,
+            "n_compared": n,
+            "n_pending": len(self._pending),
+            "horizon_s": self.horizon_s,
+            "actual_label_source": "weak_label_auto_diff",
+            "note": "weak-label shadow diagnostics, NOT real-world accuracy",
+            "log_path": str(self.log_path) if self.log_path else None,
+            "log_errors": self.log_errors,
+        }
+        if n == 0:
+            return base
+        comp = [r["comparison"] for r in recs]
+        base.update({
+            "weak_label_event_match_rate": round(sum(1 for c in comp if c["event_match"]) / n, 6),
+            "change_detection_accuracy": round(
+                sum(1 for c in comp if c["change_detection_correct"]) / n, 6
+            ),
+            "false_positive_rate": round(sum(1 for c in comp if c["false_positive"]) / n, 6),
+            "false_negative_rate": round(sum(1 for c in comp if c["false_negative"]) / n, 6),
+        })
+        mse = [c["state_mse"] for c in comp if c.get("state_mse") is not None]
+        if mse:
+            base["mean_state_mse"] = round(float(sum(mse) / len(mse)), 6)
+        terr = [c["time_abs_error"] for c in comp if c.get("time_abs_error") is not None]
+        if terr:
+            base["mean_time_abs_error"] = round(float(sum(terr) / len(terr)), 4)
+        confs = [float(c["confidence"]) for c in comp if c.get("confidence") is not None]
+        if confs:
+            base["mean_confidence"] = round(sum(confs) / len(confs), 6)
+        uncs = [float(c["uncertainty_score"]) for c in comp if c.get("uncertainty_score") is not None]
+        if uncs:
+            base["mean_uncertainty_score"] = round(sum(uncs) / len(uncs), 6)
+        base["uncertainty_flag_rate"] = round(
+            sum(1 for c in comp if c.get("uncertainty_flag")) / n, 6
+        )
+        return base
+
+
+class V1PredictorRuntime:
+    """FIM Predictor 1.0 v1 的懒加载运行时（ONNX Runtime / PyTorch，影子模式）。"""
+
+    def __init__(
+        self,
+        checkpoint: str | Path | None = None,
+        onnx_path: str | Path | None = None,
+        *,
+        backend: str = "auto",
+        enabled: bool = True,
+        history: int = SEQ_LEN,
+        seq_size: int = SEQ_SIZE,
+        ui_dim: int = UI_DIM,
+        dt: float = DEFAULT_DT,
+        uncertainty_threshold: float = DEFAULT_UNCERTAINTY_THRESHOLD,
+        shadow_log_path: str | Path | None = None,
+        shadow_horizon_s: float = SHADOW_HORIZON_S,
+    ) -> None:
+        self.checkpoint = Path(checkpoint) if checkpoint else DEFAULT_V1_CHECKPOINT
+        self.onnx_path = Path(onnx_path) if onnx_path else DEFAULT_V1_ONNX
+        self.backend = str(backend or "auto").lower().strip()
+        self.enabled = bool(enabled) and self.backend != "off"
+        self.history = max(1, int(history))
+        self.seq_size = int(seq_size)
+        self.ui_dim = int(ui_dim)
+        self.dt = float(dt)
+        self.uncertainty_threshold = float(uncertainty_threshold)
+        self.shadow_log_path = Path(shadow_log_path) if shadow_log_path else None
+        self.shadow_horizon_s = float(shadow_horizon_s)
+
+        self._frames: deque[np.ndarray] = deque(maxlen=self.history)
+        self._torch_model: Any = None
+        self._onnx_session: Any = None
+        self._active_backend: str | None = None
+        self._onnx_disabled_reason: str | None = None
+
+        self.load_error: str | None = None
+        self.fallback_note: str | None = None
+        self.loaded_at: float | None = None
+        self.source: str = "lazy"
+        self.observe_calls = 0
+        self.infer_calls = 0
+        self._last: dict[str, Any] | None = None
+        self.tracker = ShadowComparisonTracker(
+            horizon_s=self.shadow_horizon_s, log_path=self.shadow_log_path,
+        )
+
+    @property
+    def model_loaded(self) -> bool:
+        return self._active_backend is not None
+
+    @property
+    def active_backend(self) -> str | None:
+        return self._active_backend
+
+    # ------------------------------------------------------------------ loading
+    def _init_onnx(self) -> None:
+        if not self.onnx_path.is_file():
+            raise FileNotFoundError(f"ONNX model not found: {self.onnx_path}")
+        import onnxruntime as ort
+
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = 1
+        so.inter_op_num_threads = 1
+        sess = ort.InferenceSession(
+            str(self.onnx_path), sess_options=so, providers=["CPUExecutionProvider"],
+        )
+        input_names = [i.name for i in sess.get_inputs()]
+        if input_names[:3] != ONNX_INPUT_NAMES:
+            raise ValueError(
+                f"unexpected ONNX inputs {input_names}, expected {ONNX_INPUT_NAMES}"
+            )
+        self._onnx_session = sess
+
+    def _init_torch(self) -> None:
+        if not self.checkpoint.is_file():
+            raise FileNotFoundError(f"checkpoint not found: {self.checkpoint}")
+        try:
+            from training.predictor.model_v1 import load_checkpoint  # type: ignore
+        except Exception:
+            if str(REPO_ROOT) not in sys.path:
+                sys.path.insert(0, str(REPO_ROOT))
+            from training.predictor.model_v1 import load_checkpoint  # type: ignore
+        model, _meta = load_checkpoint(self.checkpoint)
+        if getattr(model, "arch", None) != ARCH_V1:
+            raise ValueError(
+                f"unsupported checkpoint arch {getattr(model, 'arch', None)!r}; "
+                f"expected {ARCH_V1!r}"
+            )
+        model.eval()
+        self._torch_model = model
+
+    def _ensure_backend(self) -> str | None:
+        if self._active_backend is not None:
+            return self._active_backend
+        if not self.enabled:
+            self.load_error = "predictor disabled"
+            return None
+        if self.backend not in ("auto", "onnx", "torch"):
+            self.load_error = f"unknown backend {self.backend!r}"
+            return None
+        if self.load_error is not None and self._active_backend is None and self.loaded_at is not None:
+            # 已经确定加载失败（例如显式 onnx 模式），不再反复尝试
+            return None
+        errors: list[str] = []
+        if self.backend in ("auto", "onnx") and self._onnx_disabled_reason is None:
+            try:
+                self._init_onnx()
+                self._active_backend = "onnx"
+                self.source = str(self.onnx_path)
+                self.loaded_at = time.time()
+                self.load_error = None
+                return "onnx"
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"onnx: {type(exc).__name__}: {exc}")
+                self._onnx_session = None
+                if self.backend == "onnx":
+                    self.load_error = " | ".join(errors)
+                    self.loaded_at = time.time()
+                    return None
+        if self.backend in ("auto", "torch"):
+            try:
+                self._init_torch()
+                self._active_backend = "torch"
+                self.source = str(self.checkpoint)
+                self.loaded_at = time.time()
+                self.load_error = None
+                return "torch"
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"torch: {type(exc).__name__}: {exc}")
+                self._torch_model = None
+        self.load_error = " | ".join(errors) if errors else "predictor model unavailable"
+        self.loaded_at = time.time()
+        return None
+
+    # ------------------------------------------------------------------ helpers
+    def _stack(self) -> tuple[np.ndarray, int]:
+        frames = list(self._frames)
+        if not frames:
+            raise ValueError("empty history")
+        actual = len(frames)
+        if len(frames) < self.history:
+            frames = [frames[0]] * (self.history - len(frames)) + frames
+        return np.stack(frames[-self.history:], axis=0).astype(np.float32), actual
+
+    def _run_torch(self, stack: np.ndarray, dt_val: float, ui: np.ndarray) -> dict[str, Any]:
+        import torch
+
+        model = self._torch_model
+        t = torch.from_numpy(stack).unsqueeze(0)
+        dt_t = torch.tensor([dt_val], dtype=torch.float32)
+        ui_t = torch.from_numpy(ui).unsqueeze(0)
+        with torch.no_grad():
+            out = model.predict(
+                t, dt_t, ui_t, uncertainty_threshold=self.uncertainty_threshold,
+            )
+
+        def arr(key: str) -> np.ndarray:
+            v = out[key]
+            if hasattr(v, "detach"):
+                v = v.detach().cpu().numpy()
+            return np.asarray(v)
+
+        return {
+            "future_state": arr("future_state").reshape(-1).astype(np.float32),
+            "change_type_idx": int(arr("change_type").reshape(-1)[0]),
+            "component_idx": int(arr("component").reshape(-1)[0]),
+            "intent_idx": int(arr("intent").reshape(-1)[0]),
+            "change_type_prob": float(arr("change_type_probs").reshape(-1)[
+                int(arr("change_type").reshape(-1)[0])
+            ]),
+            "component_prob": float(arr("component_probs").reshape(-1)[
+                int(arr("component").reshape(-1)[0])
+            ]),
+            "intent_prob": float(arr("intent_probs").reshape(-1)[
+                int(arr("intent").reshape(-1)[0])
+            ]),
+            "time_to_change": float(arr("time_to_change").reshape(-1)[0]),
+            "time_sigma": float(arr("time_sigma").reshape(-1)[0]),
+            "confidence": float(arr("confidence").reshape(-1)[0]),
+            "uncertainty_score": float(arr("uncertainty_score").reshape(-1)[0]),
+            "uncertainty_flag": bool(arr("uncertainty_flag").reshape(-1)[0]),
+            "event_entropy": float(arr("event_entropy").reshape(-1)[0]),
+        }
+
+    def _run_onnx(self, stack: np.ndarray, dt_val: float, ui: np.ndarray) -> dict[str, Any]:
+        inputs = {
+            "history": stack[None, ...].astype(np.float32),
+            "dt": np.asarray([dt_val], dtype=np.float32),
+            "ui_state": ui.reshape(1, self.ui_dim).astype(np.float32),
+        }
+        outputs = self._onnx_session.run(ONNX_OUTPUT_NAMES, inputs)
+        return decode_onnx_outputs(outputs, threshold=self.uncertainty_threshold)
+
+    def _run_inference(self, stack: np.ndarray, dt_val: float, ui: np.ndarray
+                       ) -> tuple[dict[str, Any], str, float]:
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            backend_used = self._ensure_backend()
+            if backend_used is None:
+                raise RuntimeError(self.load_error or "predictor model unavailable")
+            t0 = time.perf_counter()
+            try:
+                if backend_used == "onnx":
+                    raw = self._run_onnx(stack, dt_val, ui)
+                else:
+                    raw = self._run_torch(stack, dt_val, ui)
+                latency_ms = (time.perf_counter() - t0) * 1000.0
+                return raw, backend_used, latency_ms
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                if (backend_used == "onnx" and self.backend == "auto" and attempt == 0):
+                    # ONNX 推理失败 → 禁用 ONNX，自动回退 PyTorch 重试
+                    self._onnx_disabled_reason = f"onnx inference failed: {type(exc).__name__}: {exc}"
+                    self.fallback_note = self._onnx_disabled_reason
+                    self._active_backend = None
+                    self._onnx_session = None
+                    self.loaded_at = None
+                    continue
+                raise
+        raise RuntimeError(f"predictor inference failed: {last_exc}")
+
+    def _pack_result(
+        self,
+        raw: dict[str, Any],
+        *,
+        backend_used: str,
+        latency_ms: float,
+        actual_frames: int,
+        dt_val: float,
+    ) -> dict[str, Any]:
+        change_names, comp_names, intent_names = _class_names()
+        change_idx = int(raw["change_type_idx"])
+        comp_idx = int(raw["component_idx"])
+        intent_idx = int(raw["intent_idx"])
+        state = np.asarray(raw["future_state"], dtype=np.float32).reshape(-1)
+        res: dict[str, Any] = {
+            "arch": ARCH_V1,
+            "model_loaded": True,
+            "backend": backend_used,
+            "source": self.source,
+            "history_frames": actual_frames,
+            "history_used": self.history,
+            "dt": dt_val,
+            "latency_ms": round(latency_ms, 3),
+            "change_type": change_names[change_idx] if 0 <= change_idx < len(change_names) else str(change_idx),
+            "component": comp_names[comp_idx] if 0 <= comp_idx < len(comp_names) else str(comp_idx),
+            "intent": intent_names[intent_idx] if 0 <= intent_idx < len(intent_names) else str(intent_idx),
+            "change_type_prob": round(float(raw["change_type_prob"]), 6),
+            "component_prob": round(float(raw["component_prob"]), 6),
+            "intent_prob": round(float(raw["intent_prob"]), 6),
+            "future_state": [round(float(v), 6) for v in state],
+            "state_feature_names": _state_feature_names(),
+            "time_to_change": round(float(raw["time_to_change"]), 6),
+            "time_sigma": round(float(raw["time_sigma"]), 6),
+            "confidence": round(float(raw["confidence"]), 6),
+            "uncertainty_score": round(float(raw["uncertainty_score"]), 6),
+            "uncertainty_flag": bool(raw["uncertainty_flag"]),
+            "uncertainty_threshold": self.uncertainty_threshold,
+            "event_entropy": round(float(raw["event_entropy"]), 6),
+            # 影子模式/安全约束：永远只读参考，不携带任何可执行动作
+            "shadow_mode": True,
+            "authority": "observe_only",
+            "may_execute": False,
+            "requires_policy_review": True,
+            "data_source_note": _DATA_SOURCE_NOTE,
+        }
+        if self.fallback_note:
+            res["fallback_note"] = self.fallback_note
+        return res
+
+    # ------------------------------------------------------------------ public
+    def observe(
+        self,
+        image: Image.Image | None,
+        *,
+        dt: float | None = None,
+        ui_state: np.ndarray | list[float] | None = None,
+        ts: float | None = None,
+    ) -> dict[str, Any] | None:
+        """加入一帧历史并做一次未来预测；不截屏、不开线程、不执行任何动作。"""
+        if not self.enabled or image is None:
+            return None
+        self.observe_calls += 1
+        dt_val = self.dt if dt is None else float(dt)
+        self._frames.append(_preprocess(image, self.seq_size))
+        stack, actual_frames = self._stack()
+        try:
+            if ui_state is None:
+                ui = np.zeros(self.ui_dim, dtype=np.float32)
+            else:
+                ui = np.asarray(ui_state, dtype=np.float32).reshape(-1)
+                if ui.shape[0] != self.ui_dim:
+                    raise ValueError(f"ui_state must have {self.ui_dim} dims, got {ui.shape[0]}")
+        except Exception as exc:  # noqa: BLE001
+            res = self._error_result(f"ui_state: {type(exc).__name__}: {exc}",
+                                     actual_frames=actual_frames, dt_val=dt_val)
+            self._last = res
+            return res
+
+        ts_val = time.time() if ts is None else float(ts)
+        # 先结算到期的历史预测（与当前真实帧对比），再把本次预测加入待比较队列
+        self.tracker.observe(ts_val, image)
+        try:
+            raw, backend_used, latency_ms = self._run_inference(stack, dt_val, ui)
+            self.infer_calls += 1
+            res = self._pack_result(
+                raw, backend_used=backend_used, latency_ms=latency_ms,
+                actual_frames=actual_frames, dt_val=dt_val,
+            )
+            self.tracker.add_prediction(ts_val, image, res)
+            res["shadow_compared"] = len(self.tracker.records)
+            self._last = res
+            return res
+        except Exception as exc:  # noqa: BLE001 - degrade gracefully
+            res = self._error_result(f"predict: {type(exc).__name__}: {exc}",
+                                     actual_frames=actual_frames, dt_val=dt_val)
+            if self.load_error is None:
+                self.load_error = res["error"]
+            self._last = res
+            return res
+
+    def _error_result(self, error: str, *, actual_frames: int, dt_val: float) -> dict[str, Any]:
+        res: dict[str, Any] = {
+            "arch": ARCH_V1,
+            "model_loaded": self.model_loaded,
+            "backend": self._active_backend or self.backend,
+            "source": self.source,
+            "error": error,
+            "history_frames": actual_frames,
+            "history_used": self.history,
+            "dt": dt_val,
+            "shadow_mode": True,
+            "authority": "observe_only",
+            "may_execute": False,
+            "requires_policy_review": True,
+            "data_source_note": _DATA_SOURCE_NOTE,
+        }
+        if self.fallback_note:
+            res["fallback_note"] = self.fallback_note
+        return res
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "arch": ARCH_V1,
+            "enabled": self.enabled,
+            "backend_requested": self.backend,
+            "backend_active": self._active_backend,
+            "source": self.source,
+            "model_loaded": self.model_loaded,
+            "load_error": self.load_error,
+            "fallback_note": self.fallback_note,
+            "observe_calls": self.observe_calls,
+            "infer_calls": self.infer_calls,
+            "shadow": self.tracker.summary(),
+        }
+
+    def close(self) -> None:
+        self._frames.clear()
+        self._pending_clear()
+        self._last = None
+        self._torch_model = None
+        self._onnx_session = None
+        self._active_backend = None
+
+    def _pending_clear(self) -> None:
+        try:
+            self.tracker._pending.clear()  # noqa: SLF001 - explicit cleanup
+        except Exception:
+            pass
+
+
+def format_future_v1(future: dict[str, Any] | None) -> str:
+    """把 v1 预测结果压成给 LLM/日志看的一行中文摘要（明确影子模式）。"""
+    if not future:
+        return ""
+    if future.get("error"):
+        return f"未来预测不可用（{future['error']}）"
+    flag = " ⚠不确定" if future.get("uncertainty_flag") else ""
+    return (
+        f"预测1s后：change={future.get('change_type')} "
+        f"component={future.get('component')} intent={future.get('intent')} "
+        f"约{float(future.get('time_to_change', 0.0) or 0.0):.2f}s "
+        f"conf={float(future.get('confidence', 0.0) or 0.0):.2f} "
+        f"unc={float(future.get('uncertainty_score', 0.0) or 0.0):.2f}{flag} "
+        f"backend={future.get('backend', '?')}（影子模式，仅参考，不执行动作）"
+    )
+
+
+__all__ = [
+    "ARCH_V1",
+    "DEFAULT_V1_CHECKPOINT",
+    "DEFAULT_V1_ONNX",
+    "ONNX_INPUT_NAMES",
+    "ONNX_OUTPUT_NAMES",
+    "SHADOW_HORIZON_S",
+    "SHADOW_SCHEMA",
+    "ShadowComparisonTracker",
+    "V1PredictorRuntime",
+    "decode_onnx_outputs",
+    "format_future_v1",
+]

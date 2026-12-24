@@ -33,7 +33,8 @@ from runtime.fim_ondemand import (  # noqa: E402
     OnDemandVideoAdapter,
     ScreenCaptureHook,
 )
-from runtime.fim_predictor_runtime import FuturePredictor  # noqa: E402
+from runtime.fim_predictor_v1 import V1PredictorRuntime  # noqa: E402
+from runtime.fim_runtime_api import format_future_prediction  # noqa: E402
 from services.agent.real_loop import (  # noqa: E402
     DeepSeekPlanner,
     DeepSeekPlannerUnavailable,
@@ -220,7 +221,7 @@ def _print_event_impl(event: dict, state: dict) -> None:
             tag = "fim" if video.get("on_demand") else "video"
             print(f"[{tag}] {video.get('summary')}", flush=True)
             if video.get("future"):
-                print(f"[predictor] {video.get('future')}", flush=True)
+                print(f"[predictor] {format_future_prediction(video.get('future'))}", flush=True)
         if payload.get("screenshot_error"):
             print("[notice] 截图不可用，已切换为仅界面元素(AX)模式", flush=True)
     elif etype == "plan":
@@ -273,6 +274,9 @@ async def run_task(
     use_predictor: bool = True,
     predictor: Any = None,
     predictor_checkpoint: str | Path | None = None,
+    predictor_onnx: str | Path | None = None,
+    predictor_backend: str = "auto",
+    predictor_shadow_log: str | Path | None = None,
     video_fps: float = 2.0,
     video_window_s: float = 6.0,
     use_subagents: bool = True,
@@ -375,10 +379,20 @@ async def run_task(
             ax_hook = AXSnapshotHook(client)
             observer_screen = screen_hook
             observer_ax = ax_hook
-            if use_predictor:
-                future_predictor = predictor or FuturePredictor(
-                    checkpoint=predictor_checkpoint
-                )
+            if use_predictor and str(predictor_backend).lower() != "off":
+                if predictor is not None:
+                    future_predictor = predictor
+                else:
+                    shadow_log = (
+                        Path(predictor_shadow_log) if predictor_shadow_log
+                        else log_root / "predictor_shadow" / f"{run_id}.jsonl"
+                    )
+                    future_predictor = V1PredictorRuntime(
+                        checkpoint=predictor_checkpoint,
+                        onnx_path=predictor_onnx,
+                        backend=predictor_backend,
+                        shadow_log_path=shadow_log,
+                    )
             fim_adapter = OnDemandVideoAdapter(
                 fim_engine,
                 lambda: screen_hook.image,
@@ -449,8 +463,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fim-checkpoint", default=None, help="FIM checkpoint 路径（默认 training/checkpoints/fim.pt）")
     parser.add_argument("--no-predictor", action="store_true",
                         help="关闭 FIM Predictor 1.0 未来 1 秒变化预测（默认开启，仅作影子参考）")
+    parser.add_argument("--predictor-backend", choices=["auto", "onnx", "torch", "off"],
+                        default="auto", help="Predictor 推理后端：auto 优先 ONNX 再回退 PyTorch；off 关闭")
     parser.add_argument("--predictor-checkpoint", default=None,
-                        help="FIM Predictor checkpoint 路径（默认 training/outputs/predictor/fim_predictor_1.0_proto.pt）")
+                        help="FIM Predictor v1 checkpoint 路径（默认 training/outputs/predictor/v1_phase5_en/fim_predictor_v1_best.pt）")
+    parser.add_argument("--predictor-onnx", default=None,
+                        help="FIM Predictor v1 ONNX 路径（默认 training/outputs/predictor/v1_phase5_en/fim_predictor_v1.onnx）")
+    parser.add_argument("--predictor-shadow-log", default=None,
+                        help="影子模式预测 vs 真实帧 weak_label 对比 JSONL（默认 logs/general/predictor_shadow/<run>.jsonl）")
     parser.add_argument("--video-fps", type=float, default=2.0)
     parser.add_argument("--video-window", type=float, default=6.0)
     parser.add_argument("--no-subagents", action="store_true", help="关闭并行子智能体团队")
@@ -470,8 +490,11 @@ def main(argv: list[str] | None = None) -> int:
             use_video=bool(args.video_stream) and not bool(args.no_video),
             use_fim=not args.no_fim,
             fim_checkpoint=args.fim_checkpoint,
-            use_predictor=not args.no_predictor,
+            use_predictor=not args.no_predictor and args.predictor_backend != "off",
             predictor_checkpoint=args.predictor_checkpoint,
+            predictor_onnx=args.predictor_onnx,
+            predictor_backend=args.predictor_backend,
+            predictor_shadow_log=args.predictor_shadow_log,
             video_fps=args.video_fps,
             video_window_s=args.video_window,
             use_subagents=not args.no_subagents,
