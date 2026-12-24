@@ -37,12 +37,14 @@ from predictor.dataset_v1 import PredictorV1Dataset  # noqa: E402
 from predictor.model_v1 import (  # noqa: E402
     DEFAULT_UNCERTAINTY_THRESHOLD,
     UI_DIM,
+    compute_uncertainty,
     load_checkpoint,
 )
 from predictor.onnx_v1 import ONNX_OUTPUT_NAMES, OnnxWrapper  # noqa: E402
 from predictor.structured_state import structured_state_target  # noqa: E402
 from predictor.synth_temporal_v2 import _dhash, _near_duplicate  # noqa: E402
-from predictor.train_v1 import evaluate, persistence_baseline  # noqa: E402
+from predictor.train_v1 import expected_calibration_error, evaluate, persistence_baseline  # noqa: E402
+from runtime.fim_calibration_v1 import apply_calibration, load_calibration  # noqa: E402
 
 THRESHOLD = DEFAULT_UNCERTAINTY_THRESHOLD
 
@@ -148,12 +150,15 @@ def _prep_hist(stack_u8: np.ndarray) -> torch.Tensor:
     return torch.from_numpy(arr)[None, ...]
 
 
-def _probe_pred(model: Any, history_u8: np.ndarray, *, ui: np.ndarray | None = None) -> dict[str, Any]:
+def _probe_pred(
+    model: Any, history_u8: np.ndarray, *, ui: np.ndarray | None = None,
+    calibration: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     h = _prep_hist(history_u8)
     dt = torch.tensor([1.0], dtype=torch.float32)
     ui_t = torch.zeros(1, UI_DIM) if ui is None else torch.from_numpy(ui.astype(np.float32)).reshape(1, UI_DIM)
     res = model.predict(h, dt=dt, ui_state=ui_t, uncertainty_threshold=THRESHOLD)
-    return {
+    out = {
         "change_type": str(model_classes["change"][int(res["change_type"][0])]),
         "component": str(model_classes["component"][int(res["component"][0])]),
         "intent": str(model_classes["intent"][int(res["intent"][0])]),
@@ -164,6 +169,26 @@ def _probe_pred(model: Any, history_u8: np.ndarray, *, ui: np.ndarray | None = N
         "uncertainty_flag": bool(res["uncertainty_flag"][0]),
         "change_type_prob": round(float(res["change_type_probs"][0].max()), 6),
     }
+    if calibration is not None:
+        raw3 = {
+            "confidence": float(res["confidence"][0]),
+            "uncertainty_score": float(res["uncertainty_score"][0]),
+            "uncertainty_flag": bool(res["uncertainty_flag"][0]),
+        }
+        cal = apply_calibration(raw3, h.numpy()[0], calibration)
+        out.update({
+            "confidence_raw": round(cal["confidence_raw"], 6),
+            "uncertainty_score_raw": round(cal["uncertainty_score_raw"], 6),
+            "uncertainty_flag_raw": cal["uncertainty_flag_raw"],
+            "confidence": round(cal["confidence"], 6),
+            "uncertainty_score": round(cal["uncertainty_score"], 6),
+            "uncertainty_flag": cal["uncertainty_flag"],
+            "ood_score": round(cal["ood_score"], 4),
+            "ood_flag": cal["ood_flag"],
+            "ood_threshold": cal["ood_threshold"],
+            "calibration_applied": True,
+        })
+    return out
 
 
 model_classes: dict[str, list[str]] = {}
@@ -201,6 +226,66 @@ def _build_probes(data_dir: Path, real_dir: Path | None) -> dict[str, np.ndarray
     return probes
 
 
+def _evaluate_calibrated(
+    model: Any, loader: DataLoader, calibration: dict[str, Any],
+) -> dict[str, Any]:
+    """在 synthetic val 上复评校准后的置信度/不确定性指标（不参与拟合）。"""
+    conf: list[float] = []
+    score: list[float] = []
+    flag: list[bool] = []
+    change_ok: list[bool] = []
+    joint_ok: list[bool] = []
+    with torch.no_grad():
+        for batch in loader:
+            out = model(batch["history"], dt=batch["dt"], ui_state=batch["ui_state"])
+            un = compute_uncertainty(
+                out["change_type"], out["component"], out["intent"],
+                out["time"], out["time_sigma"], out["confidence_logit"],
+                threshold=THRESHOLD,
+            )
+            change_pred = out["change_type"].argmax(dim=-1)
+            comp_pred = out["component"].argmax(dim=-1)
+            intent_pred = out["intent"].argmax(dim=-1)
+            for i in range(batch["history"].shape[0]):
+                raw = {
+                    "confidence": float(un["confidence"][i]),
+                    "uncertainty_score": float(un["uncertainty_score"][i]),
+                    "uncertainty_flag": bool(un["uncertainty_flag"][i]),
+                }
+                cal = apply_calibration(raw, batch["history"][i].numpy(), calibration)
+                c_ok = bool(int(change_pred[i]) == int(batch["change_type"][i]))
+                j_ok = bool(
+                    c_ok
+                    and int(comp_pred[i]) == int(batch["component"][i])
+                    and int(intent_pred[i]) == int(batch["intent"][i])
+                )
+                conf.append(cal["confidence"])
+                score.append(cal["uncertainty_score"])
+                flag.append(cal["uncertainty_flag"])
+                change_ok.append(c_ok)
+                joint_ok.append(j_ok)
+    conf_a = np.asarray(conf, dtype=np.float64)
+    score_a = np.asarray(score, dtype=np.float64)
+    flag_a = np.asarray(flag, dtype=bool)
+    change_a = np.asarray(change_ok, dtype=np.float64)
+    joint_a = np.asarray(joint_ok, dtype=np.float64)
+    return {
+        "n": int(len(conf_a)),
+        "joint_acc": round(float(joint_a.mean()), 6),
+        "change_acc": round(float(change_a.mean()), 6),
+        "mean_confidence": round(float(conf_a.mean()), 6),
+        "ece_joint_confidence": round(
+            expected_calibration_error(conf_a, joint_a), 6,
+        ),
+        "mean_uncertainty_score": round(float(score_a.mean()), 6),
+        "uncertainty_flag_rate": round(float(flag_a.mean()), 6),
+        "change_acc_unflagged": round(float(change_a[~flag_a].mean()), 6) if np.any(~flag_a) else 0.0,
+        "change_acc_flagged": round(float(change_a[flag_a].mean()), 6) if np.any(flag_a) else 0.0,
+        "joint_acc_unflagged": round(float(joint_a[~flag_a].mean()), 6) if np.any(~flag_a) else 0.0,
+        "joint_acc_flagged": round(float(joint_a[flag_a].mean()), 6) if np.any(flag_a) else 0.0,
+    }
+
+
 def audit_model(
     data_dir: Path,
     checkpoint: Path,
@@ -208,6 +293,7 @@ def audit_model(
     *,
     probes: dict[str, np.ndarray],
     max_onnx_samples: int = 50,
+    calibration: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     model, meta = load_checkpoint(checkpoint)
     model.eval()
@@ -252,7 +338,7 @@ def audit_model(
     probe_out: dict[str, Any] = {}
     for name, arr in probes.items():
         try:
-            probe_out[name] = _probe_pred(model, arr)
+            probe_out[name] = _probe_pred(model, arr, calibration=calibration)
         except Exception as exc:  # noqa: BLE001
             probe_out[name] = {"error": f"{type(exc).__name__}: {exc}"}
 
@@ -282,7 +368,7 @@ def audit_model(
             "max_abs_diff": diffs,
             "max_abs_diff_overall": round(max(diffs.values()), 8),
         }
-    return {
+    result: dict[str, Any] = {
         "checkpoint": str(checkpoint),
         "onnx": str(onnx_path) if onnx_path.is_file() else None,
         "checkpoint_meta": {
@@ -296,6 +382,9 @@ def audit_model(
         "probes": probe_out,
         "onnx_parity": onnx_parity,
     }
+    if calibration is not None:
+        result["val_calibrated"] = _evaluate_calibrated(model, loader, calibration)
+    return result
 
 
 def _write_report(result: dict[str, Any], out_json: Path, out_md: Path) -> None:
@@ -350,6 +439,25 @@ def _write_report(result: dict[str, Any], out_json: Path, out_md: Path) -> None:
         f"- 时间头专项：{json.dumps(m['time_head'], ensure_ascii=False)}",
         f"- ONNX 一致性：{json.dumps(m['onnx_parity'], ensure_ascii=False)}",
         "",
+    ]
+    calibrated = m.get("val_calibrated")
+    if calibrated:
+        lines += [
+            "### 2.1 校准后复评（synthetic val；校准参数仅由 synthetic train/val 拟合）",
+            "",
+            "| 指标 | 校准前 | 校准后 |",
+            "|---|---:|---:|",
+            f"| joint_acc | {m['val']['joint_acc']} | {calibrated['joint_acc']} |",
+            f"| change_acc | {m['val']['change_type_acc']} | {calibrated['change_acc']} |",
+            f"| mean_confidence | {m['val']['mean_confidence']} | {calibrated['mean_confidence']} |",
+            f"| ECE joint | {m['val']['ece_joint_confidence']} | {calibrated['ece_joint_confidence']} |",
+            f"| mean_uncertainty_score | {m['val']['mean_uncertainty_score']} | {calibrated['mean_uncertainty_score']} |",
+            f"| uncertainty_flag_rate | {m['val']['uncertainty_flag_rate']} | {calibrated['uncertainty_flag_rate']} |",
+            f"| change_acc_unflagged / flagged | {m['val']['change_acc_unflagged']} / {m['val']['change_acc_flagged']} | {calibrated['change_acc_unflagged']} / {calibrated['change_acc_flagged']} |",
+            f"| joint_acc_unflagged / flagged | - | {calibrated['joint_acc_unflagged']} / {calibrated['joint_acc_flagged']} |",
+            "",
+        ]
+    lines += [
         "## 3. 探针预测（均为诊断，不是真实准确率）",
         "",
         "| 探针 | 新模型 change/component/intent | time | conf | unc | flag |",
@@ -359,10 +467,18 @@ def _write_report(result: dict[str, Any], out_json: Path, out_md: Path) -> None:
         if "error" in p:
             lines.append(f"| {name} | ERROR: {p['error']} | - | - | - | - |")
             continue
-        lines.append(
-            f"| {name} | {p['change_type']}/{p['component']}/{p['intent']} | "
-            f"{p['time_to_change']} | {p['confidence']} | {p['uncertainty_score']} | {p['uncertainty_flag']} |"
-        )
+        if "confidence_raw" in p:
+            lines.append(
+                f"| {name} | {p['change_type']}/{p['component']}/{p['intent']} | "
+                f"{p['time_to_change']} | {p['confidence_raw']}→{p['confidence']} | "
+                f"{p['uncertainty_score_raw']}→{p['uncertainty_score']} | "
+                f"{p['uncertainty_flag_raw']}→{p['uncertainty_flag']} |"
+            )
+        else:
+            lines.append(
+                f"| {name} | {p['change_type']}/{p['component']}/{p['intent']} | "
+                f"{p['time_to_change']} | {p['confidence']} | {p['uncertainty_score']} | {p['uncertainty_flag']} |"
+            )
     if old:
         lines += [
             "",
@@ -400,6 +516,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--real-dir", default=str(TRAINING_DIR / "data" / "predictor_real_phase3"))
     p.add_argument("--baseline-checkpoint", default=str(TRAINING_DIR / "outputs" / "predictor" / "v1_phase5_en" / "fim_predictor_v1_best.pt"))
     p.add_argument("--max-onnx-samples", type=int, default=50)
+    p.add_argument("--calibration", default="", help="optional calibration JSON for post-hoc re-eval")
     return p.parse_args(argv)
 
 
@@ -414,11 +531,15 @@ def main(argv: list[str] | None = None) -> int:
     real_dir = Path(args.real_dir).resolve() if args.real_dir else None
     dataset = audit_dataset(data_dir)
     probes = _build_probes(data_dir, real_dir)
+    calibration = None
+    if args.calibration:
+        calibration = load_calibration(Path(args.calibration).resolve())
     result: dict[str, Any] = {
         "dataset": dataset,
         "model": audit_model(
             data_dir, Path(args.checkpoint).resolve(), Path(args.onnx).resolve(),
             probes=probes, max_onnx_samples=args.max_onnx_samples,
+            calibration=calibration,
         ),
     }
     baseline_ckpt = Path(args.baseline_checkpoint).resolve() if args.baseline_checkpoint else None
@@ -433,6 +554,7 @@ def main(argv: list[str] | None = None) -> int:
         "out_json": str(out_dir / "fix_audit.json"),
         "out_md": str(out_dir / "fix_audit.md"),
         "val": result["model"]["val"],
+        "val_calibrated": result["model"].get("val_calibrated"),
         "time_head": result["model"]["time_head"],
         "onnx_parity": result["model"]["onnx_parity"],
         "probes": result["model"]["probes"],

@@ -26,10 +26,16 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
+try:  # 包内导入（pytest / runtime.*）与脚本直跑两种方式都可用
+    from .fim_calibration_v1 import apply_calibration, load_calibration
+except ImportError:  # pragma: no cover
+    from runtime.fim_calibration_v1 import apply_calibration, load_calibration  # type: ignore
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_V1_DIR = REPO_ROOT / "models" / "fim-predictor-1.1"
 DEFAULT_V1_CHECKPOINT = DEFAULT_V1_DIR / "fim-predictor-1.1-250k.pt"
 DEFAULT_V1_ONNX = DEFAULT_V1_DIR / "fim-predictor-1.1-250k.onnx"
+DEFAULT_V1_CALIBRATION = DEFAULT_V1_DIR / "fim-predictor-1.1-250k.calibration.json"
 
 ARCH_V1 = "fim_predictor_1.0_structured_gru"
 ARCH_V1_MOTION = "fim_predictor_1.0_structured_gru_motion"
@@ -55,8 +61,9 @@ _DEFAULT_STATE_FEATURE_NAMES = (
 )
 
 _DATA_SOURCE_NOTE = (
-    "checkpoint trained on synthetic data only; real human labels are 0 and OOD/confidence "
-    "calibration is incomplete; NOT validated real-world accuracy (shadow mode only)"
+    "checkpoint trained on synthetic data only; real human labels are 0; OOD/confidence "
+    "calibration is fitted on synthetic train/val only; NOT validated real-world accuracy "
+    "(shadow mode only)"
 )
 
 
@@ -363,6 +370,8 @@ class V1PredictorRuntime:
         uncertainty_threshold: float = DEFAULT_UNCERTAINTY_THRESHOLD,
         shadow_log_path: str | Path | None = None,
         shadow_horizon_s: float = SHADOW_HORIZON_S,
+        calibration_path: str | Path | None = None,
+        calibration_enabled: bool = True,
     ) -> None:
         self.checkpoint = Path(checkpoint) if checkpoint else DEFAULT_V1_CHECKPOINT
         self.onnx_path = Path(onnx_path) if onnx_path else DEFAULT_V1_ONNX
@@ -385,6 +394,22 @@ class V1PredictorRuntime:
         self.uncertainty_threshold = float(uncertainty_threshold)
         self.shadow_log_path = Path(shadow_log_path) if shadow_log_path else None
         self.shadow_horizon_s = float(shadow_horizon_s)
+        self._using_default_250k = (
+            self.checkpoint == DEFAULT_V1_CHECKPOINT or self.onnx_path == DEFAULT_V1_ONNX
+        )
+        if calibration_path is not None:
+            self.calibration_path: Path | None = Path(calibration_path)
+        elif calibration_enabled and self._using_default_250k:
+            self.calibration_path = DEFAULT_V1_CALIBRATION
+        else:
+            self.calibration_path = None
+        self._calibration: dict[str, Any] | None = None
+        self.calibration_error: str | None = None
+        if self.calibration_path is not None:
+            try:
+                self._calibration = load_calibration(self.calibration_path)
+            except Exception as exc:  # noqa: BLE001 - 校准失败不阻断推理，退化为未校准
+                self.calibration_error = f"{type(exc).__name__}: {exc}"
 
         self._frames: deque[np.ndarray] = deque(maxlen=self.history)
         self._torch_model: Any = None
@@ -566,6 +591,14 @@ class V1PredictorRuntime:
                 else:
                     raw = self._run_torch(stack, dt_val, ui)
                 latency_ms = (time.perf_counter() - t0) * 1000.0
+                if self._calibration is not None:
+                    try:
+                        # 校准只做后处理，不计入模型推理延迟
+                        raw = apply_calibration(raw, stack, self._calibration)
+                    except Exception as exc:  # noqa: BLE001 - 失败时保持未校准结果
+                        self.calibration_error = (
+                            f"apply: {type(exc).__name__}: {exc}"
+                        )
                 return raw, backend_used, latency_ms
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
@@ -616,8 +649,11 @@ class V1PredictorRuntime:
             "confidence": round(float(raw["confidence"]), 6),
             "uncertainty_score": round(float(raw["uncertainty_score"]), 6),
             "uncertainty_flag": bool(raw["uncertainty_flag"]),
-            "uncertainty_threshold": self.uncertainty_threshold,
+            "uncertainty_threshold": raw.get(
+                "uncertainty_threshold_effective", self.uncertainty_threshold
+            ),
             "event_entropy": round(float(raw["event_entropy"]), 6),
+            "calibration_applied": bool(raw.get("calibration_applied", False)),
             # 影子模式/安全约束：永远只读参考，不携带任何可执行动作
             "shadow_mode": True,
             "authority": "observe_only",
@@ -625,6 +661,12 @@ class V1PredictorRuntime:
             "requires_policy_review": True,
             "data_source_note": _DATA_SOURCE_NOTE,
         }
+        if raw.get("calibration_applied"):
+            res["confidence_raw"] = round(float(raw["confidence_raw"]), 6)
+            res["uncertainty_score_raw"] = round(float(raw["uncertainty_score_raw"]), 6)
+            res["uncertainty_flag_raw"] = bool(raw["uncertainty_flag_raw"])
+            res["ood_score"] = round(float(raw["ood_score"]), 4)
+            res["ood_flag"] = bool(raw["ood_flag"])
         if self.fallback_note:
             res["fallback_note"] = self.fallback_note
         return res
@@ -713,6 +755,11 @@ class V1PredictorRuntime:
             "observe_calls": self.observe_calls,
             "infer_calls": self.infer_calls,
             "shadow": self.tracker.summary(),
+            "calibration": {
+                "path": str(self.calibration_path) if self.calibration_path else None,
+                "loaded": self._calibration is not None,
+                "error": self.calibration_error,
+            },
         }
 
     def close(self) -> None:
