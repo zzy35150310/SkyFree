@@ -94,7 +94,9 @@ def test_adapter_integrates_predictor_without_breaking_on_demand_fim():
     r = adapter.digest()
     assert fim.calls == 1
     assert r["future"] is not None and "error" not in r["future"]
-    assert "intent=click" in r["summary"] and "预测1s后" in r["summary"]
+    # P1-3：当前画面摘要保留 FIM v2 的 intent，未来预测只在独立字段/unified 中。
+    assert "intent=click" in r["summary"] and "预测1s后" not in r["summary"]
+    assert r["unified"]["future"]["available"] is True
     assert predictor.observe_calls == 2 and predictor.infer_calls == 2
     adapter.close()
     assert len(predictor._frames) == 0

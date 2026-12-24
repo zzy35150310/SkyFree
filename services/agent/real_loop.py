@@ -32,6 +32,11 @@ from .orchestrator import Budget, BudgetExceeded, BudgetLedger
 from .policy.engine import ActionRequest, Decision, PolicyEngine, RiskLevel
 from .verifier import VerifyResult
 
+from runtime.fim_runtime_api import (
+    strip_future_prediction_from_context,
+    strip_future_prediction_from_summary,
+)
+
 __all__ = [
     "AXVerifier",
     "DeepSeekPlanner",
@@ -591,7 +596,8 @@ class DeepSeekPlanner:
         return True
 
     def _subagent_context(self, observation: Observation) -> dict[str, Any]:
-        video_summary = (observation.video or {}).get("summary")
+        # P1-3：预测器摘要只读隔离，子智能体只能看到当前画面摘要。
+        video_summary = strip_future_prediction_from_summary((observation.video or {}).get("summary"))
         if self._provider == "ollama" and isinstance(video_summary, str) and len(video_summary) > 240:
             video_summary = video_summary[:240]
         return {
@@ -631,10 +637,11 @@ class DeepSeekPlanner:
         reports: list[dict[str, Any]] | None,
     ) -> dict[str, Any]:
         ollama = self._provider == "ollama"
+        history_for_prompt = strip_future_prediction_from_context(history[-1:] if ollama else history[-3:])
         payload: dict[str, Any] = {
             "task": task,
             "ax_summary": _trim_ax_summary(observation.summary, 14) if ollama else observation.summary,
-            "history": history[-1:] if ollama else history[-3:],
+            "history": history_for_prompt,
         }
         if observation.screenshot_error:
             payload["screenshot_error"] = (
@@ -642,7 +649,7 @@ class DeepSeekPlanner:
                 if not ollama else "截图不可用，仅按 AX 元素操作"
             )
         if observation.video:
-            video_text = observation.video.get("summary")
+            video_text = strip_future_prediction_from_summary(observation.video.get("summary"))
             if ollama and isinstance(video_text, str):
                 video_text = video_text[:240]
             payload["video_timeline"] = video_text

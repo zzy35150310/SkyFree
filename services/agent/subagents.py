@@ -23,6 +23,11 @@ from typing import Any, Callable, Iterable, Sequence
 from .llm import LLMClient, user_message_with_images
 from .workers.pool import WorkerPool, WorkerResult
 
+from runtime.fim_runtime_api import (
+    strip_future_prediction_from_context,
+    strip_future_prediction_from_summary,
+)
+
 __all__ = [
     "DEFAULT_TEAM",
     "SubAgentCoordinator",
@@ -254,6 +259,8 @@ class SubAgentCoordinator:
         if not self.available():
             return []
         assert self.pool is not None
+        # P1-3：子智能体同样不能看到 Predictor 的未来预测文本（含历史摘要）。
+        video_summary = strip_future_prediction_from_summary(video_summary)
         if self.compact and isinstance(video_summary, str) and len(video_summary) > 240:
             video_summary = video_summary[:240]
         context = {
@@ -261,7 +268,7 @@ class SubAgentCoordinator:
             "step": step,
             "ax_summary": _trim_ax(ax_summary, self.ax_max_elements),
             "video_timeline": video_summary,
-            "history": _trim_history(history, self.history_limit),
+            "history": strip_future_prediction_from_context(_trim_history(history, self.history_limit)),
         }
         if self.compact:
             context.pop("history", None)

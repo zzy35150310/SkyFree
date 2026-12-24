@@ -32,6 +32,8 @@ from runtime.fim_runtime_api import (
     predictor_may_execute,
     predictor_suggested_actions,
     sanitize_future_for_prompt,
+    strip_future_prediction_from_context,
+    strip_future_prediction_from_summary,
 )
 from services.agent.mcp_server import MCPServer
 from services.agent.policy.engine import ActionRequest, PolicyEngine, RiskLevel
@@ -348,7 +350,9 @@ def test_adapter_emits_unified_payload_and_future_flags():
         OnDemandFIM(fim=FakeFIM()), provider, lambda: None, predictor=FakePredictor(),
     )
     state["last"] = frames[0]
-    adapter.digest()
+    r0 = adapter.digest()
+    assert "预测1s后" not in r0["summary"]
+    assert r0["future"]["change_type"] == "appear"
     state["last"] = frames[1]
     r = adapter.digest()
     assert r["fim"]["changed"] is True
@@ -356,7 +360,10 @@ def test_adapter_emits_unified_payload_and_future_flags():
     assert r["unified"]["schema"] == UNIFIED_SCHEMA
     assert r["unified"]["current"]["model"] == "fim_v2"
     assert r["unified"]["future"]["result"]["authority"] == "observe_only"
-    assert "影子模式" in r["summary"]
+    assert "按需 FIM" in r["summary"]
+    # P1-3：预测文本只留在独立 future/unified 字段，不进入规划器可见 summary。
+    assert "预测1s后" not in r["summary"]
+    assert "conf=0.70" not in r["summary"] and "约0.80s" not in r["summary"]
 
     class ErrorPredictor:
         def observe(self, image):
@@ -371,9 +378,40 @@ def test_adapter_emits_unified_payload_and_future_flags():
     r2 = adapter2.digest()
     assert r2["fim"]["prediction"]["intent"] == "click"
     assert r2["unified"]["future"]["available"] is False
-    assert "未来预测不可用" in r2["summary"]
+    assert "error" in r2["future"]
+    assert "未来预测不可用" not in r2["summary"]
+    assert "按需 FIM" in r2["summary"]
     adapter.close()
     adapter2.close()
+
+
+def test_future_prediction_text_is_stripped_for_planner_context():
+    base = "按需 FIM：画面无明显变化（跳过模型推理，后台无任何常驻采样）"
+    pred = (
+        "预测1s后：change=disappear component=dialog intent=dismiss "
+        "约0.30s conf=0.96 unc=0.10（影子模式，仅参考，不执行动作）"
+    )
+    mixed = f"{base}；{pred}"
+    assert strip_future_prediction_from_summary(mixed) == base
+    assert strip_future_prediction_from_summary(pred) == ""
+    assert strip_future_prediction_from_summary(base) == base
+    assert strip_future_prediction_from_summary(
+        "按需 FIM：局部变化；未来预测不可用（checkpoint missing）"
+    ) == "按需 FIM：局部变化"
+    assert strip_future_prediction_from_summary(None) is None
+
+    original = {
+        "video_timeline": mixed,
+        "history": [{"observation": {"video": {"summary": mixed}}}],
+    }
+    cleaned = strip_future_prediction_from_context(original)
+    assert cleaned["video_timeline"] == base
+    assert cleaned["history"][0]["observation"]["video"]["summary"] == base
+    # 不修改原上下文，且独立 future 字段不受影响。
+    assert "预测1s后" in original["video_timeline"]
+    assert strip_future_prediction_from_context(
+        {"future": {"change_type": "disappear"}}
+    ) == {"future": {"change_type": "disappear"}}
 
 
 def test_predictions_cannot_bypass_policy_engine():

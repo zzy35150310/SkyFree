@@ -27,6 +27,9 @@ _FORBIDDEN_ACTION_KEYS = frozenset({
     "click", "key", "type", "open_app", "ax_press", "ax_set_value",
     "mouse", "keyboard", "hotkey", "drag", "scroll_to",
 })
+# format_future_v1 / 旧原型 format_future 生成预测文本时的起始标记。
+_FUTURE_PREDICTION_MARKERS = ("预测1s后：", "未来预测不可用（")
+_PREDICTION_TEXT_KEYS = frozenset({"summary", "video_summary", "video_timeline"})
 
 
 def _strip_forbidden(value: Any) -> Any:
@@ -38,6 +41,39 @@ def _strip_forbidden(value: Any) -> Any:
         }
     if isinstance(value, list):
         return [_strip_forbidden(v) for v in value]
+    return value
+
+
+def strip_future_prediction_from_summary(text: Any) -> Any:
+    """移除摘要中由 FIM Predictor 拼接的未来预测文本（P1-3 规划器隔离）。
+
+    Predictor 1.0 只读影子结果不能混入规划器可见的当前画面摘要；预测/错误
+    应保留在独立的 ``future`` 字段或影子日志中。非字符串原样返回。
+    """
+    if not isinstance(text, str) or not text:
+        return text
+    cut = len(text)
+    for marker in _FUTURE_PREDICTION_MARKERS:
+        idx = text.find(marker)
+        if idx != -1 and idx < cut:
+            cut = idx
+    if cut == len(text):
+        return text
+    return text[:cut].rstrip(" ；;，,。")
+
+
+def strip_future_prediction_from_context(value: Any) -> Any:
+    """递归清理规划器上下文（含历史视频摘要）中的未来预测文本，不修改入参。"""
+    if isinstance(value, dict):
+        cleaned: dict[str, Any] = {}
+        for k, v in value.items():
+            if str(k) in _PREDICTION_TEXT_KEYS and isinstance(v, str):
+                cleaned[k] = strip_future_prediction_from_summary(v)
+            else:
+                cleaned[k] = strip_future_prediction_from_context(v)
+        return cleaned
+    if isinstance(value, list):
+        return [strip_future_prediction_from_context(v) for v in value]
     return value
 
 
@@ -174,4 +210,6 @@ __all__ = [
     "predictor_suggested_actions",
     "sanitize_future_for_prompt",
     "shadow_safety_block",
+    "strip_future_prediction_from_context",
+    "strip_future_prediction_from_summary",
 ]

@@ -142,6 +142,62 @@ def test_deepseek_planner_spawns_team_and_includes_reports_in_lead_prompt(tmp_pa
     assert "video_timeline_events" in lead_payload
 
 
+def test_planner_and_subagents_isolate_future_prediction_text(tmp_path):
+    """P1-3：即使旧适配器把预测文本拼进 summary，也不能进入 lead/worker 上下文。"""
+    prompts: list[str] = []
+
+    def handler(messages, thinking):
+        system = messages[0]["content"]
+        content = messages[1]["content"]
+        text = content if isinstance(content, str) else "".join(
+            p.get("text", "") for p in content if isinstance(p, dict)
+        )
+        prompts.append(text)
+        if "You control a macOS desktop" in system:
+            return {"done": False, "reason": "继续观察", "actions": [{"type": "key", "key": "1"}]}
+        for role in DEFAULT_TEAM:
+            if role in system:
+                return {"findings": f"{role} 正常", "suggested_actions": [], "confidence": 0.7}
+        return {"findings": "fallback", "suggested_actions": [], "confidence": 0.2}
+
+    async def scenario():
+        planner = DeepSeekPlanner(client=_fake_llm(handler), subagents=True)
+        try:
+            obs = _observation(tmp_path, with_video=True)
+            pred = (
+                "预测1s后：change=disappear component=dialog intent=dismiss "
+                "约0.30s conf=0.96 unc=0.10（影子模式，仅参考，不执行动作）"
+            )
+            base = obs.video["summary"]
+            obs.video["summary"] = f"{base}；{pred}"
+            history = [{
+                "step": 1,
+                "observation": {"video": {"summary": f"按需 FIM：画面无明显变化；{pred}"}},
+                "actions": [],
+                "verify": {"pass": False, "reason": "未见变化"},
+            }]
+            token = EpochManager().start_run("t-p13")
+            await planner.plan("检查弹窗", obs, history, token)
+            # 清理只发生在提示上下文，不改原始观察/历史。
+            assert "预测1s后" in obs.video["summary"]
+            assert "预测1s后" in history[0]["observation"]["video"]["summary"]
+        finally:
+            await planner.close()
+
+    asyncio.run(scenario())
+    assert len(prompts) >= 1 + len(DEFAULT_TEAM)
+    joined = "\n".join(prompts)
+    assert "预测1s后" not in joined
+    assert "change=disappear" not in joined and "conf=0.96" not in joined
+    lead_prompt = next(p for p in prompts if '"worker_reports"' in p)
+    lead_payload = json.loads(lead_prompt)
+    assert "连续视频" in lead_payload["video_timeline"]
+    assert "预测1s后" not in lead_payload["video_timeline"]
+    hist_summary = lead_payload["history"][0]["observation"]["video"]["summary"]
+    assert hist_summary == "按需 FIM：画面无明显变化"
+    assert any("连续视频" in p and "预测1s后" not in p for p in prompts)
+
+
 def test_deepseek_planner_lead_can_request_extra_ad_hoc_subagents(tmp_path):
     state = {"lead_calls": 0, "custom_calls": 0}
     lead_prompts = []

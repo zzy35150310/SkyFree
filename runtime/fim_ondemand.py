@@ -375,7 +375,6 @@ class OnDemandVideoAdapter:
     def digest(self, strip_path: Path | str | None = None) -> dict[str, Any]:
         from runtime.fim_runtime_api import (  # lazy: keep this module import light
             build_unified_payload,
-            format_future_prediction,
             sanitize_future_for_prompt,
         )
 
@@ -398,13 +397,12 @@ class OnDemandVideoAdapter:
             except Exception as exc:  # noqa: BLE001 - future prediction is best-effort context
                 future = {"error": f"{type(exc).__name__}: {exc}"}
             future = sanitize_future_for_prompt(future)
-        future_line = format_future_prediction(future) if future is not None else ""
+        # P1-3：未来预测只保留在独立 future/unified 字段和影子日志，不拼入
+        # 规划器可见的当前画面 summary；预测文本不得进入 video_summary。
         res = self.fim.analyze(image, ax=ax_vec)
         self.last_result = res
         if not res or not res.get("changed"):
             summary = "按需 FIM：画面无明显变化（跳过模型推理，后台无任何常驻采样）"
-            if future_line:
-                summary = f"{summary}；{future_line}"
             return {
                 "summary": summary,
                 "frames": 0, "changes": 0, "duration_s": 0.0, "timeline": [],
@@ -436,8 +434,6 @@ class OnDemandVideoAdapter:
             )
             timeline = []
             last_intent = "unknown"
-        if future_line:
-            summary = f"{summary}；{future_line}"
         return {
             "summary": summary, "frames": 1, "changes": 1, "duration_s": 0.0,
             "timeline": timeline, "last_intent": last_intent, "strip_path": None,
