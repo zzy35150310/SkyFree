@@ -1,0 +1,12 @@
+{
+  "appId": "com.skyfree.assistant",
+  "appName": "SkyFree 安卓助手",
+  "webDir": "../../services/mobile/web",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

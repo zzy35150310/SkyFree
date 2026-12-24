@@ -1,0 +1,18 @@
+{
+  "name": "skyfree-android-assistant",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SkyFree 安卓手机助手（复用 services/mobile/web PWA，Capacitor 封装）",
+  "scripts": {
+    "sync": "cap sync android",
+    "build:debug": "cd android && ./gradlew assembleDebug",
+    "build:release": "cd android && ./gradlew assembleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.7.2",
+    "@capacitor/core": "8.7.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.7.2"
+  }
+}

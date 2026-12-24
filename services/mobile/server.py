@@ -24,8 +24,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
-PREDICTOR_CKPT = ROOT / "training" / "outputs" / "predictor" / "fim_predictor_1.0_proto.pt"
-PREDICTOR_METRICS = ROOT / "training" / "outputs" / "predictor" / "metrics.json"
+PREDICTOR_CKPT = ROOT / "models" / "fim-predictor-1.1" / "fim-predictor-1.1-250k.pt"
+PREDICTOR_ONNX = ROOT / "models" / "fim-predictor-1.1" / "fim-predictor-1.1-250k.onnx"
+PREDICTOR_MANIFEST = ROOT / "models" / "fim-predictor-1.1" / "manifest.json"
 MAX_BODY_BYTES = 64 * 1024
 MAX_MESSAGE_CHARS = 4000
 
@@ -56,15 +57,24 @@ class MobileAssistantApp:
 
     def health(self) -> dict[str, Any]:
         metrics: dict[str, Any] = {}
-        if PREDICTOR_METRICS.is_file():
+        tier = "250k"
+        variant = "motion_250k"
+        if PREDICTOR_MANIFEST.is_file():
             try:
-                data = json.loads(PREDICTOR_METRICS.read_text(encoding="utf-8"))
-                best = data.get("best_val") or {}
-                metrics = {
-                    "joint_acc": best.get("joint_acc"),
-                    "state_mse": best.get("state_mse"),
-                    "source_note": data.get("source_note"),
-                }
+                manifest = json.loads(PREDICTOR_MANIFEST.read_text(encoding="utf-8"))
+                preferred = str(manifest.get("preferred_tier") or tier)
+                tier = preferred
+                variant = str(manifest.get("preferred_variant") or variant)
+                for item in manifest.get("tiers") or []:
+                    if item.get("tier") == preferred:
+                        best = item.get("synthetic_val") or {}
+                        metrics = {
+                            "joint_acc": best.get("joint_acc"),
+                            "val_loss": best.get("val_loss"),
+                            "time_mae": best.get("time_mae"),
+                            "source_note": manifest.get("training_data", {}).get("note"),
+                        }
+                        break
             except Exception:
                 metrics = {}
         return {
@@ -73,7 +83,13 @@ class MobileAssistantApp:
             "version": "0.1.0",
             "mode": "offline" if self.offline else "chat",
             "fim": {
+                "model": f"fim-predictor-1.1-{tier}",
+                "tier": tier,
+                "variant": variant,
                 "checkpoint_ready": PREDICTOR_CKPT.is_file(),
+                "onnx_ready": PREDICTOR_ONNX.is_file(),
+                "shadow_mode": True,
+                "predictor_may_execute": False,
                 "metrics": metrics,
             },
         }
@@ -125,6 +141,10 @@ class MobileAssistantHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
+        # 允许 Capacitor APK（http://localhost）跨域访问 Mac 上的本地服务。
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
         try:
             self.wfile.write(data)
@@ -154,6 +174,9 @@ class MobileAssistantHandler(BaseHTTPRequestHandler):
         self._send(HTTPStatus.OK, candidate.read_bytes(), ctype, cache=cache)
 
     # -- HTTP methods ----------------------------------------------------
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        self._send(HTTPStatus.NO_CONTENT, b"", "text/plain; charset=utf-8")
+
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         path = parsed.path

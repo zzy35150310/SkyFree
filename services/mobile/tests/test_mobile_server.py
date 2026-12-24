@@ -55,8 +55,11 @@ def test_serves_pwa_shell_and_manifest(running_server):
     assert status == 200 and manifest["display"] == "standalone"
     assert manifest["name"] == "SkyFree 安卓助手"
     assert any(i["sizes"] == "192x192" for i in manifest["icons"])
+    status, _, html = _get(base + "/")
+    assert b"serverInput" in html and b"\xe6\x9c\x8d\xe5\x8a\xa1\xe5\x99\xa8" in html
     status, _, js = _get(base + "/app.js")
     assert status == 200 and b"/api/chat" in js
+    assert b"skyfree-api-base-v1" in js and b"/api/health" in js
     status, _, sw = _get(base + "/sw.js")
     assert status == 200 and b"skyfree-mobile-v1" in sw
     status, headers, icon = _get(base + "/icons/icon-192.png")
@@ -70,7 +73,12 @@ def test_health_and_chat_api(running_server):
     health = json.loads(raw)
     assert status == 200 and health["ok"] is True
     assert health["service"] == "skyfree-mobile"
-    assert "checkpoint_ready" in health["fim"]
+    assert health["fim"]["model"] == "fim-predictor-1.1-250k"
+    assert health["fim"]["tier"] == "250k"
+    assert health["fim"]["checkpoint_ready"] is True
+    assert health["fim"]["onnx_ready"] is True
+    assert health["fim"]["shadow_mode"] is True
+    assert health["fim"]["predictor_may_execute"] is False
 
     status, data = _post(base + "/api/chat", {"message": "你好", "session": "phone"})
     assert status == 200 and data["ok"] is True

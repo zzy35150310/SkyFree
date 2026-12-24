@@ -16,7 +16,7 @@ from __future__ import annotations
 import inspect
 from typing import Any
 
-from runtime.fim_predictor_v1 import ARCH_V1, format_future_v1
+from runtime.fim_predictor_v1 import ARCH_V1, ARCH_V1_MOTION, format_future_v1
 
 UNIFIED_SCHEMA = "skyfree.fim.unified.v1"
 PREDICTOR_AUTHORITY = "observe_only"
@@ -83,7 +83,7 @@ def build_unified_payload(
     future_result: dict[str, Any] | None,
     *,
     current_model: str = "fim_v2",
-    future_model: str = "fim_predictor_1.0",
+    future_model: str = "fim_predictor_1.1-250k",
 ) -> dict[str, Any]:
     """把当前感知与未来预测合并成统一结构；预测只作只读参考。"""
     future_clean = sanitize_future_for_prompt(future_result)
@@ -112,7 +112,7 @@ def format_future_prediction(future: dict[str, Any] | None) -> str:
     if not future:
         return ""
     if isinstance(future, dict) and (
-        future.get("arch") == ARCH_V1 or "state_feature_names" in future
+        future.get("arch") in (ARCH_V1, ARCH_V1_MOTION) or "state_feature_names" in future
     ):
         return format_future_v1(future)
     if isinstance(future, dict) and future.get("error"):

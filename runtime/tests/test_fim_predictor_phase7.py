@@ -18,7 +18,9 @@ from PIL import Image, ImageDraw
 from runtime.fim_ondemand import OnDemandFIM, OnDemandVideoAdapter
 from runtime.fim_predictor_v1 import (
     ARCH_V1,
+    ARCH_V1_MOTION,
     DEFAULT_V1_CHECKPOINT,
+    DEFAULT_V1_ONNX,
     SHADOW_SCHEMA,
     V1PredictorRuntime,
     format_future_v1,
@@ -116,6 +118,38 @@ def test_v1_onnx_matches_torch_and_reports_shadow_flags(v1_artifacts):
     assert r_onnx.summary()["backend_active"] == "onnx"
     assert "预测1s后" in format_future_v1(last_o)
     assert "影子模式" in format_future_v1(last_o)
+
+
+def test_default_runtime_uses_open_source_250k_motion_model():
+    """默认运行时必须加载开源 250K motion 模型，并保持影子模式只读。"""
+    assert DEFAULT_V1_CHECKPOINT.name == "fim-predictor-1.1-250k.pt"
+    assert DEFAULT_V1_ONNX.name == "fim-predictor-1.1-250k.onnx"
+    assert DEFAULT_V1_CHECKPOINT.is_file() and DEFAULT_V1_ONNX.is_file()
+
+    for backend in ("onnx", "torch"):
+        runtime = V1PredictorRuntime(backend=backend)
+        last = None
+        for i in range(8):
+            last = runtime.observe(
+                _img(color=(90 + i * 4, 110, 130), changed=(i % 3 == 0)),
+                ts=float(i),
+            )
+        assert last is not None and "error" not in last
+        assert last["arch"] == ARCH_V1_MOTION
+        assert last["backend"] == backend
+        assert runtime.model_loaded is True
+        assert runtime.summary()["arch"] == ARCH_V1_MOTION
+        assert Path(last["source"]).name == (
+            "fim-predictor-1.1-250k.onnx" if backend == "onnx"
+            else "fim-predictor-1.1-250k.pt"
+        )
+        assert last["shadow_mode"] is True
+        assert last["authority"] == "observe_only"
+        assert last["may_execute"] is False
+        assert last["requires_policy_review"] is True
+        assert len(last["future_state"]) == 8
+        assert 0.0 <= last["confidence"] <= 1.0
+        runtime.close()
 
 
 def test_v1_disabled_and_load_failure_fallback(tmp_path, v1_artifacts):
@@ -337,7 +371,7 @@ def test_general_runner_cli_defaults_to_v1_predictor():
     assert sig.parameters["predictor_backend"].default == "auto"
     assert sig.parameters["predictor_onnx"].default is None
     assert sig.parameters["predictor_shadow_log"].default is None
-    assert DEFAULT_V1_CHECKPOINT.name == "fim_predictor_v1_best.pt"
+    assert DEFAULT_V1_CHECKPOINT.name == "fim-predictor-1.1-250k.pt"
     with pytest.raises(SystemExit) as exc:
         general_runner.main(["--help"])
     assert exc.value.code == 0

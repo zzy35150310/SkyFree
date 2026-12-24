@@ -17,12 +17,26 @@
       <div class="brand">
         <img src="/icons/icon-192.png" alt="" class="logo">
         <div>
-          <div class="title">SkyFree 安卓助手</div>
+          <div class="title">SkyFree 助手</div>
           <div class="subtitle" id="status">正在连接本地服务…</div>
         </div>
       </div>
-      <button id="clearBtn" class="ghost" type="button" aria-label="清空对话">清空</button>
+      <div class="actions">
+        <button id="serverBtn" class="ghost" type="button" aria-label="设置服务器地址">服务器</button>
+        <button id="clearBtn" class="ghost" type="button" aria-label="清空对话">清空</button>
+      </div>
     </header>
+
+    <section id="serverPanel" class="server-panel" hidden aria-label="服务器设置">
+      <label for="serverInput">Mac 服务地址（手机和 Mac 连同一个 Wi-Fi）</label>
+      <input id="serverInput" type="url" inputmode="url" autocomplete="off"
+             placeholder="http://192.168.1.20:8765">
+      <div class="server-actions">
+        <button id="saveServerBtn" type="button" class="primary">保存并重连</button>
+        <button id="cancelServerBtn" type="button" class="ghost">取消</button>
+      </div>
+      <div class="server-hint" id="serverHint">APK 里需要填写 Mac 的局域网地址；浏览器 PWA 直接访问时可不填。</div>
+    </section>
 
     <main id="messages" class="messages" aria-live="polite">
       <div class="bubble assistant">

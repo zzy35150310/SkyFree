@@ -48,18 +48,20 @@ uv run python scripts/agent_pipeline_smoke.py  # 连续视频小模型 + 子智�
 - **FIM Predictor 1.0 阶段七接入**：`runtime/fim_predictor_v1.py` 支持 ONNX Runtime（主 `.venv` 已装 onnxruntime 1.32.0）与 PyTorch 双后端，正式 v1 产物合成测试帧上 Torch/ONNX 输出差 `0.0`，端到端 observe median Torch `0.9977ms` / ONNX `1.0525ms`；`FIMRuntime` 统一接口保持 FIM v2 与 Predictor 独立运行，Predictor 关闭/加载失败不影响 FIM v2；预测输出无执行权限且动作键会被剥离，`PolicyEngine` 安控不变；`ShadowComparisonTracker` 对比真实帧 weak_label 并追加 JSONL（不是人工标签，不能当真实准确率）；runtime+services tests `283 passed, 1 skipped`
 - **FIM Predictor 1.0 修复阶段 1（时序数据 + 去 AX 泄漏，仍 NO-GO）**：新增真实时序合成 v2 数据生成器（8 帧运动历史、零 AX、Session/背景隔离、dHash 去重）、只读修复审计与 4 项测试，重训 56K 基线；8 帧全相同比例从 1.0 降到 0.0，新模型 synthetic val `joint_acc 0.290 vs 0.060`，时间头仍差于常数、OOD 置信度仍虚高；详见 `docs/FIM-Predictor-1.0-修复阶段1-时序数据与泄漏修复.md`。
 - **FIM Predictor 1.0 修复阶段 2（时间头运动特征，仍 NO-GO）**：新增 58,405 参数 `fim_predictor_1.0_structured_gru_motion`，46 维帧差运动特征直接进入 96→1 时间头；synthetic val `joint_acc 0.410`、changed `time_mae 0.163053`（首次优于固定常数 `0.251136`），但 ECE joint 升至 0.251454、空白/真实弱标注仍高置信误报，真实标注仍为 0、影子内存未限、新 checkpoint 未替换运行时默认；详见 `docs/FIM-Predictor-1.0-修复阶段2-时间头运动特征修复.md`。
-- **FIM Predictor 1.1 容量阶梯（100K/250K/500K，仍 NO-GO）**：新增 `motion_100k`（101,901 参数）、`motion_250k`（251,453 参数）、`motion_500k`（498,517 参数）三档运动特征模型预设、单测与 10 轮 synthetic 筛选；同配置 10 轮 `joint_acc` 分别为 58K `0.175` / 100K `0.175` / 250K `0.265` / 500K `0.321`，500K ONNX `2,052,370` 字节、CPU 中位延迟 `2.79ms`；真实人工标注仍为 0，运行时默认未改，详见 `docs/FIM-Predictor-1.1-容量阶梯-100K-250K-500K.md`。
+- **FIM Predictor 1.1 250K 接入运行时（2026-12-25，仍保持影子模式）**：默认 checkpoint 从旧本地 `v1_phase5_en` 切到仓库内开源 `models/fim-predictor-1.1/fim-predictor-1.1-250k.{pt,onnx}`；运行时架构白名单新增 motion 架构，移动端 `/api/health` 返回 `model=fim-predictor-1.1-250k`、`tier=250k`、`shadow_mode=true`、`predictor_may_execute=false`；运行时+移动端测试 `15 passed`，默认 ONNX/Torch 实测均成功；仍是 synthetic-only、真实人工标注 0，详见 `docs/FIM-Predictor-1.1-250K运行时接入.md`。
+- **FIM Predictor 1.1 容量阶梯（100K/250K/500K，仍 NO-GO）**：新增 `motion_100k`（101,901 参数）、`motion_250k`（251,453 参数）、`motion_500k`（498,517 参数）三档运动特征模型预设、单测与 10 轮 synthetic 筛选；同配置 10 轮 `joint_acc` 分别为 58K `0.175` / 100K `0.175` / 250K `0.265` / 500K `0.321`，500K ONNX `2,052,370` 字节、CPU 中位延迟 `2.79ms`；真实人工标注仍为 0，详见 `docs/FIM-Predictor-1.1-容量阶梯-100K-250K-500K.md`。
 - **FIM Predictor 1.1 模型矩阵与开源权重**：当前首选为 **250K**（`motion_250k`，251,453 参数）；四档按参数量命名为 `58K / 100K / 250K / 500K`，对应 `build_predictor("58k" | "100k" | "250k" | "500k")`，不使用 Pro/Ultra 品牌档位；合成预览权重与模型卡位于 `models/fim-predictor-1.1/`，明确标注 synthetic-only、非生产级、保持影子模式。
 - **FIM Predictor 1.0 最终审查（NO-GO，保持影子模式）**：新增 `training/predictor/final_audit.py` 审计脚本与 6 项测试，复核发现 synthetic 训练输入 `ax` 来自变化后的 `after_ax`（标签泄漏：4 项 AX 特征对标签规则准确率 1.0），而运行时/评测传全零 AX——同一 checkpoint 验证集 joint acc 从 `0.968` 跌到 `0.190`、ECE 从 `0.0356` 升到 `0.6476`、平均置信度仍 `0.838`；历史帧 100% 为 8 帧相同静态图；真实样本/空白/噪声均被高置信度误报 `disappear/dialog/dismiss`（conf 0.96~0.97，uncertainty_flag=false）；`ShadowComparisonTracker.records` 无上限（约 2.86KB/条，2fps 24h 预计 494MB）；ONNX/PyTorch 一致性通过（500/500，最大差 3.8e-6）。结论：当前 checkpoint 不可作为真实世界预测发布，需先移除 AX 泄漏/重生成时序数据/校准置信度/限制影子记录后再评；详见 `docs/FIM-Predictor-1.0-最终审查报告.md`，训练侧 `69 passed`
 - 大模型多子智能体：`services/agent/subagents.py` 默认并行派发 ax/vision/motion/risk 四个侦察子智能体，Lead 可 `spawn` 追加临时子智能体，`docs/subagents.md`
 - 本地回退：DeepSeek 余额不足/401/网络不通时自动切换到本机 Ollama（优先 `qwen3:0.6b`，`SKYFREE_OLLAMA_MODEL` 可覆盖），全程离线可用
 
-## 安卓助手（PWA，2026-12-23）
+## 安卓助手（PWA + Capacitor APK 0.1.0，2026-12-25）
 
 - `python scripts/android_assistant.py --offline` 启动本地移动端助手（默认 `127.0.0.1:8765`）
 - 手机同一 Wi-Fi 访问：`python scripts/android_assistant.py --host 0.0.0.0`，用安卓 Chrome 打开 Mac 局域网 IP，菜单“添加到主屏幕”即可像 App 一样使用
+- **可安装 APK**：`dist/SkyFree-Android-0.1.0-debug.apk`（包名 `com.skyfree.assistant`，4.1 MB，复用同一套 `services/mobile/web/` 页面，Capacitor 封装）；首次打开填 Mac 局域网服务地址，顶部显示 `250K 在线` 即可聊天
 - 前端：`services/mobile/web/`（响应式 UI + PWA manifest + Service Worker）；后端：`services/mobile/server.py`（`/api/health`、`/api/chat`，复用 `services.agent.chat` 的 DeepSeek/Ollama/离线回退）
-- APK 后续计划：用 Capacitor / WebView 包装同一套 PWA（见 `apps/android/README.md`、`docs/android-assistant.md`）
+- 构建/使用说明见 `apps/android/README.md`，接口与实测记录见 `docs/android-assistant.md`
 
 ## 新增能力（2026-12-20）
 - **AI 助手模式**：非桌面指令（闲聊、问答、写作）走 `services/agent/chat.py`，DeepSeek 回答并保留最近对话；桌面/视频指令才进入操控循环

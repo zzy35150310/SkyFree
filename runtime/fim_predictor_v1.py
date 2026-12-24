@@ -27,11 +27,13 @@ import numpy as np
 from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_V1_DIR = REPO_ROOT / "training" / "outputs" / "predictor" / "v1_phase5_en"
-DEFAULT_V1_CHECKPOINT = DEFAULT_V1_DIR / "fim_predictor_v1_best.pt"
-DEFAULT_V1_ONNX = DEFAULT_V1_DIR / "fim_predictor_v1.onnx"
+DEFAULT_V1_DIR = REPO_ROOT / "models" / "fim-predictor-1.1"
+DEFAULT_V1_CHECKPOINT = DEFAULT_V1_DIR / "fim-predictor-1.1-250k.pt"
+DEFAULT_V1_ONNX = DEFAULT_V1_DIR / "fim-predictor-1.1-250k.onnx"
 
 ARCH_V1 = "fim_predictor_1.0_structured_gru"
+ARCH_V1_MOTION = "fim_predictor_1.0_structured_gru_motion"
+SUPPORTED_ARCHS = (ARCH_V1, ARCH_V1_MOTION)
 SEQ_LEN = 8
 SEQ_SIZE = 64
 UI_DIM = 48
@@ -53,8 +55,8 @@ _DEFAULT_STATE_FEATURE_NAMES = (
 )
 
 _DATA_SOURCE_NOTE = (
-    "checkpoint trained on synthetic data only (phase 5); phase 6 real n=1 weak-label "
-    "evaluation showed high-confidence false positive; NOT validated real-world accuracy"
+    "checkpoint trained on synthetic data only; real human labels are 0 and OOD/confidence "
+    "calibration is incomplete; NOT validated real-world accuracy (shadow mode only)"
 )
 
 
@@ -353,6 +355,7 @@ class V1PredictorRuntime:
         *,
         backend: str = "auto",
         enabled: bool = True,
+        arch: str | None = None,
         history: int = SEQ_LEN,
         seq_size: int = SEQ_SIZE,
         ui_dim: int = UI_DIM,
@@ -363,6 +366,16 @@ class V1PredictorRuntime:
     ) -> None:
         self.checkpoint = Path(checkpoint) if checkpoint else DEFAULT_V1_CHECKPOINT
         self.onnx_path = Path(onnx_path) if onnx_path else DEFAULT_V1_ONNX
+        if arch is not None and arch not in SUPPORTED_ARCHS:
+            raise ValueError(f"unsupported arch {arch!r}; expected one of {SUPPORTED_ARCHS}")
+        # 默认 250K 开源模型是 motion 架构；自定义旧 checkpoint/ONNX 默认按旧 ARCH_V1，
+        # PyTorch 加载成功后会以 checkpoint 内的真实 arch 为准。
+        if arch is not None:
+            self._model_arch = str(arch)
+        elif self.checkpoint == DEFAULT_V1_CHECKPOINT or self.onnx_path == DEFAULT_V1_ONNX:
+            self._model_arch = ARCH_V1_MOTION
+        else:
+            self._model_arch = ARCH_V1
         self.backend = str(backend or "auto").lower().strip()
         self.enabled = bool(enabled) and self.backend != "off"
         self.history = max(1, int(history))
@@ -427,11 +440,13 @@ class V1PredictorRuntime:
                 sys.path.insert(0, str(REPO_ROOT))
             from training.predictor.model_v1 import load_checkpoint  # type: ignore
         model, _meta = load_checkpoint(self.checkpoint)
-        if getattr(model, "arch", None) != ARCH_V1:
+        model_arch = getattr(model, "arch", None)
+        if model_arch not in SUPPORTED_ARCHS:
             raise ValueError(
-                f"unsupported checkpoint arch {getattr(model, 'arch', None)!r}; "
-                f"expected {ARCH_V1!r}"
+                f"unsupported checkpoint arch {model_arch!r}; "
+                f"expected one of {SUPPORTED_ARCHS!r}"
             )
+        self._model_arch = str(model_arch)
         model.eval()
         self._torch_model = model
 
@@ -580,7 +595,7 @@ class V1PredictorRuntime:
         intent_idx = int(raw["intent_idx"])
         state = np.asarray(raw["future_state"], dtype=np.float32).reshape(-1)
         res: dict[str, Any] = {
-            "arch": ARCH_V1,
+            "arch": self._model_arch,
             "model_loaded": True,
             "backend": backend_used,
             "source": self.source,
@@ -667,7 +682,7 @@ class V1PredictorRuntime:
 
     def _error_result(self, error: str, *, actual_frames: int, dt_val: float) -> dict[str, Any]:
         res: dict[str, Any] = {
-            "arch": ARCH_V1,
+            "arch": self._model_arch,
             "model_loaded": self.model_loaded,
             "backend": self._active_backend or self.backend,
             "source": self.source,
@@ -687,7 +702,7 @@ class V1PredictorRuntime:
 
     def summary(self) -> dict[str, Any]:
         return {
-            "arch": ARCH_V1,
+            "arch": self._model_arch,
             "enabled": self.enabled,
             "backend_requested": self.backend,
             "backend_active": self._active_backend,
@@ -734,6 +749,8 @@ def format_future_v1(future: dict[str, Any] | None) -> str:
 
 __all__ = [
     "ARCH_V1",
+    "ARCH_V1_MOTION",
+    "SUPPORTED_ARCHS",
     "DEFAULT_V1_CHECKPOINT",
     "DEFAULT_V1_ONNX",
     "ONNX_INPUT_NAMES",
