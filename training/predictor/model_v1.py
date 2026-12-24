@@ -85,6 +85,36 @@ MOTION_CAPACITY_PRESETS: dict[str, dict[str, Any]] = {
     },
 }
 
+# 对外模型矩阵：Nano / Flash / Pro / Ultra；Pro-250K 是当前首选训练候选。
+MODEL_LINEUP: dict[str, dict[str, Any]] = {
+    "nano": {
+        "title": "FIM Predictor 1.1 Nano 58K",
+        "variant": "motion",
+        "params": 58405,
+        "recommended": False,
+    },
+    "flash": {
+        "title": "FIM Predictor 1.1 Flash 100K",
+        "variant": "motion_100k",
+        "params": 101901,
+        "recommended": False,
+    },
+    "pro": {
+        "title": "FIM Predictor 1.1 Pro 250K",
+        "variant": "motion_250k",
+        "params": 251453,
+        "recommended": True,
+    },
+    "ultra": {
+        "title": "FIM Predictor 1.1 Ultra 500K",
+        "variant": "motion_500k",
+        "params": 498517,
+        "recommended": False,
+    },
+}
+PREFERRED_TIER = "pro"
+PREFERRED_VARIANT = str(MODEL_LINEUP[PREFERRED_TIER]["variant"])
+
 
 
 class _FIMPredictorBase(nn.Module):
@@ -426,17 +456,18 @@ FIMPredictorV1 = StructuredFIMPredictor
 
 def build_predictor(variant: str = "structured", **kwargs: Any) -> _FIMPredictorBase:
     key = variant.lower().strip()
-    if key in ("motion", "structured_motion", "structured_gru_motion", ARCH_STRUCTURED_MOTION):
+    if key in ("motion", "structured_motion", "structured_gru_motion", ARCH_STRUCTURED_MOTION,
+               "nano", "nano-58k"):
         return MotionStructuredFIMPredictor(**kwargs)
-    if key in ("100k", "motion_100k", "motion-100k"):
+    if key in ("100k", "motion_100k", "motion-100k", "flash", "flash-100k"):
         cfg = dict(MOTION_CAPACITY_PRESETS["motion_100k"])
         cfg.update(kwargs)
         return MotionStructuredFIMPredictor(**cfg)
-    if key in ("250k", "motion_250k", "motion-250k"):
+    if key in ("250k", "motion_250k", "motion-250k", "pro", "pro-250k"):
         cfg = dict(MOTION_CAPACITY_PRESETS["motion_250k"])
         cfg.update(kwargs)
         return MotionStructuredFIMPredictor(**cfg)
-    if key in ("500k", "motion_500k", "motion-500k"):
+    if key in ("500k", "motion_500k", "motion-500k", "ultra", "ultra-500k"):
         cfg = dict(MOTION_CAPACITY_PRESETS["motion_500k"])
         cfg.update(kwargs)
         return MotionStructuredFIMPredictor(**cfg)
@@ -560,8 +591,9 @@ def load_checkpoint(
 __all__ = [
     "ARCH_STRUCTURED", "ARCH_STRUCTURED_MOTION", "ARCH_VISUAL",
     "DEFAULT_UNCERTAINTY_THRESHOLD", "FIMPredictorV1",
-    "MOTION_CAPACITY_PRESETS", "MOTION_FEATURE_DIM", "MotionStructuredFIMPredictor",
+    "MODEL_LINEUP", "MOTION_CAPACITY_PRESETS", "MOTION_FEATURE_DIM", "MotionStructuredFIMPredictor",
     "NUM_CHANGE", "NUM_COMPONENT", "NUM_INTENT",
+    "PREFERRED_TIER", "PREFERRED_VARIANT",
     "SEQ_LEN", "SEQ_SIZE", "STATE_FEATURE_NAMES", "STRUCTURED_DIM",
     "StructuredFIMPredictor", "UI_DIM", "VISUAL_SIZE",
     "VisualFeatureFIMPredictor", "build_predictor", "compute_uncertainty",

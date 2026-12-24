@@ -15,6 +15,7 @@ checkpoints/
 outputs/
 *.mlpackage/
 *.onnx
+!models/fim-predictor-1.1/*.onnx
 .env
 .env.*
 !.env.example

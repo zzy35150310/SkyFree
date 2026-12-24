@@ -1,0 +1,100 @@
+{
+  "family": "SkyFree FIM Predictor 1.1",
+  "version": "1.1.0-synthetic-preview",
+  "license": "MIT",
+  "preferred_tier": "pro-250k",
+  "preferred_variant": "motion_250k",
+  "input": {
+    "history": ["batch", 8, 64, 64],
+    "dt": ["batch"],
+    "ui_state": ["batch", 48],
+    "history_encoding": "8 帧灰度历史，64×64，归一化到 [-1, 1]"
+  },
+  "outputs": [
+    "future_state",
+    "change_type_logits",
+    "component_logits",
+    "intent_logits",
+    "time_to_change",
+    "time_sigma",
+    "confidence_logit"
+  ],
+  "training_data": {
+    "dataset": "training/data/predictor_temporal_v2_small",
+    "source": "synthetic",
+    "label_source": "synthetic",
+    "train_samples": 800,
+    "val_samples": 200,
+    "epochs": 10,
+    "seed": 42,
+    "note": "全部为合成数据筛选结果，不是真实世界准确率；真实人工标注仍为 0。"
+  },
+  "safety": {
+    "shadow_mode": true,
+    "predictor_authority": "observe_only",
+    "predictor_may_execute": false,
+    "requires_policy_review": true
+  },
+  "tiers": [
+    {
+      "tier": "nano",
+      "title": "FIM Predictor 1.1 Nano 58K",
+      "variant": "motion",
+      "parameters": 58405,
+      "onnx_bytes": 292509,
+      "pt_file": "fim-predictor-1.1-nano-58k.pt",
+      "onnx_file": "fim-predictor-1.1-nano-58k.onnx",
+      "recommended": false,
+      "synthetic_val": {
+        "joint_acc": 0.175,
+        "val_loss": 4.540933,
+        "time_mae": 0.265169
+      }
+    },
+    {
+      "tier": "flash",
+      "title": "FIM Predictor 1.1 Flash 100K",
+      "variant": "motion_100k",
+      "parameters": 101901,
+      "onnx_bytes": 466334,
+      "pt_file": "fim-predictor-1.1-flash-100k.pt",
+      "onnx_file": "fim-predictor-1.1-flash-100k.onnx",
+      "recommended": false,
+      "synthetic_val": {
+        "joint_acc": 0.175,
+        "val_loss": 4.429164,
+        "time_mae": 0.264002
+      }
+    },
+    {
+      "tier": "pro",
+      "title": "FIM Predictor 1.1 Pro 250K",
+      "variant": "motion_250k",
+      "parameters": 251453,
+      "onnx_bytes": 1064334,
+      "pt_file": "fim-predictor-1.1-pro-250k.pt",
+      "onnx_file": "fim-predictor-1.1-pro-250k.onnx",
+      "recommended": true,
+      "synthetic_val": {
+        "joint_acc": 0.265,
+        "val_loss": 3.955067,
+        "time_mae": 0.262725
+      }
+    },
+    {
+      "tier": "ultra",
+      "title": "FIM Predictor 1.1 Ultra 500K",
+      "variant": "motion_500k",
+      "parameters": 498517,
+      "onnx_bytes": 2052370,
+      "pt_file": "fim-predictor-1.1-ultra-500k.pt",
+      "onnx_file": "fim-predictor-1.1-ultra-500k.onnx",
+      "recommended": false,
+      "synthetic_val": {
+        "joint_acc": 0.32,
+        "val_loss": 4.027976,
+        "time_mae": 0.265903
+      }
+    }
+  ]
+}

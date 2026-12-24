@@ -7,7 +7,10 @@ import torch
 
 from predictor.model_v1 import (
     ARCH_STRUCTURED_MOTION,
+    MODEL_LINEUP,
     MOTION_CAPACITY_PRESETS,
+    PREFERRED_TIER,
+    PREFERRED_VARIANT,
     build_predictor,
     count_parameters,
     load_checkpoint,
@@ -36,6 +39,20 @@ def test_capacity_presets_exist_and_alias_resolves():
     assert count_parameters(build_predictor("500k")) == count_parameters(
         build_predictor("motion_500k")
     )
+
+
+def test_model_lineup_brand_aliases_and_preferred_250k():
+    assert PREFERRED_TIER == "pro"
+    assert PREFERRED_VARIANT == "motion_250k"
+    assert MODEL_LINEUP["pro"]["recommended"] is True
+    assert sum(1 for v in MODEL_LINEUP.values() if v["recommended"]) == 1
+    aliases = {"nano": "motion", "flash": "motion_100k", "pro": "motion_250k", "ultra": "motion_500k"}
+    for brand, variant in aliases.items():
+        assert MODEL_LINEUP[brand]["variant"] == variant
+        assert count_parameters(build_predictor(brand)) == count_parameters(
+            build_predictor(variant)
+        )
+        assert count_parameters(build_predictor(brand)) == MODEL_LINEUP[brand]["params"]
 
 
 def test_capacity_ladder_parameter_targets_and_shapes():
