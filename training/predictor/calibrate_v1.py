@@ -129,6 +129,48 @@ def fit_confidence_shrink(
     }
 
 
+def fit_uncertainty_threshold(
+    conf: np.ndarray,
+    score: np.ndarray,
+    shrink: float,
+    target_flag_rate: float = 0.4,
+) -> dict[str, Any]:
+    """确定性奇偶半划分：按目标标记率在每一半上选不确定性阈值，再取平均。
+
+    校准后的分数与 runtime 保持同一公式：score += 0.25*(conf_raw - conf_cal)。
+    这是合成验证集上的内部选择，不是独立测试集结论。
+    """
+    conf = np.asarray(conf, dtype=np.float64)
+    score = np.asarray(score, dtype=np.float64)
+    score_cal = np.clip(score + 0.25 * (conf - conf * float(shrink)), 0.0, 1.0)
+    idx_even = np.arange(0, len(conf), 2)
+    idx_odd = np.arange(1, len(conf), 2)
+    grid = [round(float(t), 3) for t in np.linspace(0.0, 1.0, 201)]
+
+    def best_on(idxs: np.ndarray) -> tuple[float, float, float]:
+        s = score_cal[idxs]
+        best_t, best_gap = min(
+            ((t, abs(float(np.mean(s > t)) - target_flag_rate)) for t in grid),
+            key=lambda pair: (pair[1], pair[0]),
+        )
+        return float(best_t), float(np.mean(s > best_t)), float(best_gap)
+
+    t_even, rate_even, gap_even = best_on(idx_even)
+    t_odd, rate_odd, gap_odd = best_on(idx_odd)
+    final_t = round((t_even + t_odd) / 2.0, 3)
+    return {
+        "policy": "target_flag_rate",
+        "target_flag_rate": float(target_flag_rate),
+        "even_half_threshold": t_even,
+        "even_half_flag_rate": round(rate_even, 6),
+        "odd_half_threshold": t_odd,
+        "odd_half_flag_rate": round(rate_odd, 6),
+        "threshold": final_t,
+        "even_half_gap": round(gap_even, 6),
+        "odd_half_gap": round(gap_odd, 6),
+    }
+
+
 def collect_val_raw(model: Any, data_dir: Path) -> list[dict[str, Any]]:
     """收集 synthetic val 的逐样本原始输出，用于校准前后对比。"""
     ds = PredictorV1Dataset(data_dir, split="val", use_ui=False)
@@ -239,7 +281,7 @@ def _write_markdown(report: dict[str, Any], path: Path) -> None:
         "## 1. 方法",
         "",
         "- OOD：用 synthetic train 的 7 维帧统计（均值、标准差、帧差均值/最大值、x/y 梯度、饱和像素比例）拟合均值与协方差（+1e-6 I），计算 Mahalanobis 距离；阈值固定 6.5。",
-        "- 分布内校准：置信度乘以收缩系数 `shrink`，不确定性分数按 `0.25*(conf_raw-conf_cal)` 回补；`uncertainty_threshold=0.58`。",
+        f"- 分布内校准：置信度乘以收缩系数 `shrink`，不确定性分数按 `0.25*(conf_raw-conf_cal)` 回补；`uncertainty_threshold={report['confidence']['uncertainty_threshold']}`。",
         "- OOD 门控：`ood_score > 6.5` 时置信度上限 0.2、不确定性分数下限 0.9、强制 `uncertainty_flag=true`。",
         "",
         "## 2. 合成验证集校准前后（n=200）",
@@ -317,6 +359,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--model-name", default=DEFAULT_MODEL_NAME,
                    help="calibration model identifier; default keeps the released 250K name")
     p.add_argument("--stage-label", default="修复阶段3：250K OOD/置信度校准（synthetic only）")
+    p.add_argument(
+        "--uncertainty-threshold-policy", choices=["fixed", "target-flag"], default="fixed",
+        help="fixed keeps 0.58; target-flag selects threshold on even/odd halves for a target flag rate",
+    )
+    p.add_argument("--target-flag-rate", type=float, default=0.4)
     return p.parse_args(argv)
 
 
@@ -359,6 +406,17 @@ def main(argv: list[str] | None = None) -> int:
     raw_conf = np.array([r["raw"]["confidence"] for r in rows])
     joint_ok = np.array([1.0 if r["joint_ok"] else 0.0 for r in rows])
     conf_fit = fit_confidence_shrink(raw_conf, joint_ok)
+    threshold_fit: dict[str, Any] | None = None
+    if args.uncertainty_threshold_policy == "target-flag":
+        if not (0.0 < args.target_flag_rate < 1.0):
+            raise ValueError("--target-flag-rate must be strictly between 0 and 1")
+        raw_score = np.array([r["raw"]["uncertainty_score"] for r in rows])
+        threshold_fit = fit_uncertainty_threshold(
+            raw_conf, raw_score, conf_fit["shrink"], args.target_flag_rate,
+        )
+        conf_fit["fixed_uncertainty_threshold"] = UNCERTAINTY_THRESHOLD
+        conf_fit["uncertainty_threshold"] = threshold_fit["threshold"]
+        conf_fit["threshold_fit"] = threshold_fit
     cal: dict[str, Any] = {
         "schema": CALIBRATION_SCHEMA,
         "model": args.model_name,
@@ -378,7 +436,7 @@ def main(argv: list[str] | None = None) -> int:
         },
         "confidence": {
             "shrink": conf_fit["shrink"],
-            "uncertainty_threshold": UNCERTAINTY_THRESHOLD,
+            "uncertainty_threshold": conf_fit["uncertainty_threshold"],
             "fit_split": "synthetic val deterministic even/odd halves (no dataset files changed)",
             "even_half_best_shrink": conf_fit["even_half_best_shrink"],
             "odd_half_best_shrink": conf_fit["odd_half_best_shrink"],

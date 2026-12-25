@@ -99,6 +99,35 @@ def test_fit_ood_stats_shapes_and_precision_symmetry():
     assert prec.shape == (len(FEATURE_NAMES), len(FEATURE_NAMES))
     assert np.allclose(prec, prec.T, atol=1e-6)
 
+def test_fit_uncertainty_threshold_hits_target_on_both_halves():
+    rng = np.random.default_rng(7)
+    conf = rng.uniform(0.55, 0.95, size=200)
+    score = rng.uniform(0.1, 0.9, size=200)
+    fit = calibrate_v1.fit_uncertainty_threshold(conf, score, shrink=0.7, target_flag_rate=0.4)
+    assert fit["policy"] == "target_flag_rate"
+    assert fit["target_flag_rate"] == 0.4
+    assert 0.0 <= fit["threshold"] <= 1.0
+    assert abs(fit["even_half_flag_rate"] - 0.4) <= 0.02
+    assert abs(fit["odd_half_flag_rate"] - 0.4) <= 0.02
+    # 确定性：同样输入得到同样阈值
+    again = calibrate_v1.fit_uncertainty_threshold(conf, score, shrink=0.7, target_flag_rate=0.4)
+    assert again == fit
+
+
+def test_calibrate_cli_threshold_policy_defaults_to_fixed():
+    default_args = calibrate_v1.parse_args([
+        "--data-dir", "d", "--checkpoint", "c", "--out", "o", "--report-dir", "r",
+    ])
+    assert default_args.uncertainty_threshold_policy == "fixed"
+    assert default_args.target_flag_rate == 0.4
+    target_args = calibrate_v1.parse_args([
+        "--data-dir", "d", "--checkpoint", "c", "--out", "o", "--report-dir", "r",
+        "--uncertainty-threshold-policy", "target-flag", "--target-flag-rate", "0.4",
+    ])
+    assert target_args.uncertainty_threshold_policy == "target-flag"
+    assert target_args.target_flag_rate == 0.4
+
+
 def test_calibrate_cli_supports_candidate_model_name_and_stage_label():
     """候选校准文件必须能写入独立模型名，避免冒充已发布的 250K。"""
     default_args = calibrate_v1.parse_args([

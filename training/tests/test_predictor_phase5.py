@@ -242,3 +242,51 @@ def test_time_changed_only_loss_is_zero_when_batch_has_no_change():
     terms = _loss_terms(out, batch, time_weight=3.0, time_changed_only=True)
     assert torch.isfinite(terms["total"])
     assert float(terms["time"].detach()) == 0.0
+
+
+def test_train_cli_accepts_regularization_options():
+    defaults = parse_args([])
+    assert defaults.dropout is None
+    assert defaults.label_smoothing == 0.0
+    assert defaults.input_noise == 0.0
+    args = parse_args([
+        "--dropout", "0.3", "--label-smoothing", "0.08", "--input-noise", "0.02",
+    ])
+    assert args.dropout == 0.3
+    assert args.label_smoothing == 0.08
+    assert args.input_noise == 0.02
+
+
+def test_run_training_regularization_options(tmp_path):
+    train_dir = _make_synth_dataset(tmp_path / "train_ds", "train", 4, seed=21)
+    val_dir = _make_synth_dataset(tmp_path / "val_ds", "val", 4, seed=22)
+    run_dir = tmp_path / "run_reg"
+    res = run_training(
+        run_dir=run_dir, train_dirs=[train_dir], val_dirs=[val_dir],
+        epochs=2, batch_size=2, seed=7, patience=5, threads=1,
+        onnx_iters=1, latency_iters=1, export_onnx_flag=False,
+        dropout=0.3, label_smoothing=0.08, input_noise=0.02,
+    )
+    cfg = res["training"]["config"]
+    assert cfg["dropout"] == 0.3
+    assert cfg["label_smoothing"] == 0.08
+    assert cfg["input_noise"] == 0.02
+    assert res["training"]["epochs_run"] == 2
+
+
+def test_label_smoothing_changes_loss_and_stays_finite():
+    torch.manual_seed(0)
+    model = StructuredFIMPredictor()
+    history = torch.zeros(2, 8, 64, 64)
+    out = model(history, dt=torch.ones(2), ui_state=torch.zeros(2, UI_DIM))
+    batch = {
+        "change_type": torch.zeros(2, dtype=torch.long),
+        "component": torch.zeros(2, dtype=torch.long),
+        "intent": torch.zeros(2, dtype=torch.long),
+        "future_state": torch.zeros(2, STRUCTURED_DIM),
+        "time": torch.ones(2),
+    }
+    plain = _loss_terms(out, batch, label_smoothing=0.0)
+    smooth = _loss_terms(out, batch, label_smoothing=0.1)
+    assert torch.isfinite(smooth["total"])
+    assert not torch.allclose(plain["total"], smooth["total"])

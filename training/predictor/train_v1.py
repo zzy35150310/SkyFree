@@ -134,10 +134,17 @@ def _loss_terms(
     time_changed_only: bool = False,
     sigma_nll_weight: float = 0.2,
     conf_weight: float = 0.5,
+    label_smoothing: float = 0.0,
 ) -> dict[str, torch.Tensor]:
-    ce_change = F.cross_entropy(out["change_type"], batch["change_type"])
-    ce_comp = F.cross_entropy(out["component"], batch["component"])
-    ce_intent = F.cross_entropy(out["intent"], batch["intent"])
+    ce_change = F.cross_entropy(
+        out["change_type"], batch["change_type"], label_smoothing=label_smoothing
+    )
+    ce_comp = F.cross_entropy(
+        out["component"], batch["component"], label_smoothing=label_smoothing
+    )
+    ce_intent = F.cross_entropy(
+        out["intent"], batch["intent"], label_smoothing=label_smoothing
+    )
     state_loss = F.mse_loss(out["future_state"], batch["future_state"])
     sigma = out["time_sigma"].clamp_min(0.02)
     time_err = (batch["time"] - out["time"])
@@ -196,7 +203,8 @@ def _accumulate_arrays(
 def evaluate(model: StructuredFIMPredictor, loader: DataLoader,
              *, uncertainty_threshold: float = DEFAULT_UNCERTAINTY_THRESHOLD,
              time_weight: float = 1.0,
-             time_changed_only: bool = False) -> dict[str, float]:
+             time_changed_only: bool = False,
+             label_smoothing: float = 0.0) -> dict[str, float]:
     model.eval()
     total_loss = 0.0
     total_n = 0
@@ -211,7 +219,8 @@ def evaluate(model: StructuredFIMPredictor, loader: DataLoader,
     for batch in loader:
         out = model(batch["history"], dt=batch["dt"], ui_state=batch["ui_state"])
         terms = _loss_terms(
-            out, batch, time_weight=time_weight, time_changed_only=time_changed_only
+            out, batch, time_weight=time_weight, time_changed_only=time_changed_only,
+            label_smoothing=label_smoothing,
         )
         b = int(batch["history"].shape[0])
         total_loss += float(terms["total"]) * b
@@ -404,12 +413,21 @@ def run_training(
     time_weight: float = 1.0,
     time_changed_only: bool = False,
     checkpoint_metric: str = "val_loss",
+    dropout: float | None = None,
+    label_smoothing: float = 0.0,
+    input_noise: float = 0.0,
 ) -> dict[str, Any]:
     if checkpoint_metric not in ("val_loss", "time_mae_changed"):
         raise ValueError(
             f"unsupported checkpoint_metric {checkpoint_metric!r}; "
             "expected 'val_loss' or 'time_mae_changed'"
         )
+    if dropout is not None and not (0.0 <= float(dropout) < 1.0):
+        raise ValueError(f"dropout must be in [0, 1), got {dropout!r}")
+    if not (0.0 <= float(label_smoothing) < 1.0):
+        raise ValueError(f"label_smoothing must be in [0, 1), got {label_smoothing!r}")
+    if float(input_noise) < 0.0:
+        raise ValueError(f"input_noise must be >= 0, got {input_noise!r}")
     run = Path(run_dir).resolve()
     best_path = run / "fim_predictor_v1_best.pt"
     last_path = run / "fim_predictor_v1_last.pt"
@@ -437,7 +455,10 @@ def run_training(
     )
     val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=0)
 
-    model = build_predictor(variant)
+    model_kwargs: dict[str, Any] = {}
+    if dropout is not None:
+        model_kwargs["dropout"] = float(dropout)
+    model = build_predictor(variant, **model_kwargs)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
         optimizer, T_max=max(1, int(epochs)), eta_min=float(lr) * 0.05
@@ -475,6 +496,9 @@ def run_training(
         "time_weight": float(time_weight),
         "time_changed_only": bool(time_changed_only),
         "checkpoint_metric": checkpoint_metric,
+        "dropout": float(model.dropout_rate),
+        "label_smoothing": float(label_smoothing),
+        "input_noise": float(input_noise),
     }
     notes = [
         "ALL training/validation samples in this run are declared by their labels.jsonl "
@@ -493,11 +517,19 @@ def run_training(
         model.train()
         train_loss_sum = 0.0
         train_n = 0
+        epoch_gen = torch.Generator().manual_seed(int(seed) * 100003 + int(epoch))
         for batch in train_loader:
             optimizer.zero_grad()
-            out = model(batch["history"], dt=batch["dt"], ui_state=batch["ui_state"])
+            model_history = batch["history"]
+            if float(input_noise) > 0.0:
+                noise = torch.randn(
+                    model_history.shape, generator=epoch_gen, dtype=model_history.dtype
+                )
+                model_history = (model_history + noise * float(input_noise)).clamp(-1.0, 1.0)
+            out = model(model_history, dt=batch["dt"], ui_state=batch["ui_state"])
             terms = _loss_terms(
-                out, batch, time_weight=time_weight, time_changed_only=time_changed_only
+                out, batch, time_weight=time_weight, time_changed_only=time_changed_only,
+                label_smoothing=label_smoothing,
             )
             terms["total"].backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
@@ -509,6 +541,7 @@ def run_training(
         val_metrics = evaluate(
             model, val_loader, uncertainty_threshold=uncertainty_threshold,
             time_weight=time_weight, time_changed_only=time_changed_only,
+            label_smoothing=label_smoothing,
         )
         scheduler.step()
         val_loss = float(val_metrics["val_loss"])
@@ -676,6 +709,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--checkpoint-metric", choices=("val_loss", "time_mae_changed"),
                    default="val_loss",
                    help="metric used to pick the best checkpoint (default val_loss)")
+    p.add_argument("--dropout", type=float, default=None,
+                   help="override model dropout rate (default keeps variant preset)")
+    p.add_argument("--label-smoothing", type=float, default=0.0,
+                   help="label smoothing for the three event CE losses (default 0.0)")
+    p.add_argument("--input-noise", type=float, default=0.0,
+                   help="Gaussian noise std added to normalized training history only (default 0.0)")
     return p.parse_args(argv)
 
 
@@ -691,6 +730,8 @@ def main(argv: list[str] | None = None) -> int:
         export_onnx_flag=not args.no_onnx, variant=args.variant,
         time_weight=args.time_weight, time_changed_only=args.time_changed_only,
         checkpoint_metric=args.checkpoint_metric,
+        dropout=args.dropout, label_smoothing=args.label_smoothing,
+        input_noise=args.input_noise,
     )
     v = result["val"]
     b = result["baseline_persistence"]
