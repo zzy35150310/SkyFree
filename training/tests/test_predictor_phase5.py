@@ -15,10 +15,12 @@ from predictor.dataset_v1 import PredictorV1Dataset
 from predictor.model_v1 import STRUCTURED_DIM, UI_DIM
 from predictor.onnx_v1 import export_onnx
 from predictor.train_v1 import (
+    _loss_terms,
     evaluate,
     expected_calibration_error,
     macro_f1,
     persistence_baseline,
+    parse_args,
     run_training,
 )
 from predictor.model_v1 import StructuredFIMPredictor
@@ -130,6 +132,7 @@ def test_metrics_and_persistence_baseline(tmp_path):
         "state_mse", "state_acc_tol_0.15", "change_type_acc", "change_type_macro_f1",
         "component_macro_f1", "intent_macro_f1", "joint_acc", "time_mae", "time_rmse",
         "ece_change_type", "ece_joint_confidence", "uncertainty_flag_rate", "val_loss",
+        "time_mae_changed",
     ):
         assert key in metrics, key
     assert metrics["n_samples"] == 5
@@ -182,3 +185,60 @@ def test_export_onnx_refuses_overwrite(tmp_path):
     assert p.stat().st_size > 1000
     with pytest.raises(FileExistsError):
         export_onnx(model, p)
+
+def test_train_cli_accepts_time_objective_options():
+    defaults = parse_args([])
+    assert defaults.time_weight == 1.0
+    assert defaults.time_changed_only is False
+    assert defaults.checkpoint_metric == "val_loss"
+    args = parse_args([
+        "--time-weight", "3.0", "--time-changed-only",
+        "--checkpoint-metric", "time_mae_changed",
+    ])
+    assert args.time_weight == 3.0
+    assert args.time_changed_only is True
+    assert args.checkpoint_metric == "time_mae_changed"
+
+
+def test_run_training_time_objective_and_changed_checkpoint_metric(tmp_path):
+    train_dir = _make_synth_dataset(tmp_path / "train_ds", "train", 4, seed=11)
+    val_dir = _make_synth_dataset(tmp_path / "val_ds", "val", 4, seed=12)
+    run_dir = tmp_path / "run_time"
+    res = run_training(
+        run_dir=run_dir, train_dirs=[train_dir], val_dirs=[val_dir],
+        epochs=2, batch_size=2, seed=7, patience=5, threads=1,
+        onnx_iters=1, latency_iters=1, export_onnx_flag=False,
+        time_weight=3.0, time_changed_only=True,
+        checkpoint_metric="time_mae_changed",
+    )
+    assert res["training"]["config"]["time_weight"] == 3.0
+    assert res["training"]["config"]["time_changed_only"] is True
+    assert res["training"]["config"]["checkpoint_metric"] == "time_mae_changed"
+    assert res["training"]["best_score_metric"] == "time_mae_changed"
+    assert "time_mae_changed" in res["val"]
+    log_rows = [
+        json.loads(line)
+        for line in (run_dir / "train_log.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert len(log_rows) == 2
+    assert all(r["score_metric"] == "time_mae_changed" for r in log_rows)
+    assert all("score" in r and "best_score" in r for r in log_rows)
+    saved = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    assert saved["training"]["best_score_metric"] == "time_mae_changed"
+
+
+def test_time_changed_only_loss_is_zero_when_batch_has_no_change():
+    model = StructuredFIMPredictor()
+    history = torch.zeros(2, 8, 64, 64)
+    out = model(history, dt=torch.ones(2), ui_state=torch.zeros(2, UI_DIM))
+    batch = {
+        "change_type": torch.zeros(2, dtype=torch.long),
+        "component": torch.zeros(2, dtype=torch.long),
+        "intent": torch.zeros(2, dtype=torch.long),
+        "future_state": torch.zeros(2, STRUCTURED_DIM),
+        "time": torch.ones(2),
+    }
+    terms = _loss_terms(out, batch, time_weight=3.0, time_changed_only=True)
+    assert torch.isfinite(terms["total"])
+    assert float(terms["time"].detach()) == 0.0

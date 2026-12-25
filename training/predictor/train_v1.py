@@ -131,6 +131,7 @@ def _loss_terms(
     *,
     state_weight: float = 2.0,
     time_weight: float = 1.0,
+    time_changed_only: bool = False,
     sigma_nll_weight: float = 0.2,
     conf_weight: float = 0.5,
 ) -> dict[str, torch.Tensor]:
@@ -138,10 +139,20 @@ def _loss_terms(
     ce_comp = F.cross_entropy(out["component"], batch["component"])
     ce_intent = F.cross_entropy(out["intent"], batch["intent"])
     state_loss = F.mse_loss(out["future_state"], batch["future_state"])
-    time_loss = F.smooth_l1_loss(out["time"], batch["time"])
     sigma = out["time_sigma"].clamp_min(0.02)
-    nll = 0.5 * ((batch["time"] - out["time"]) / sigma) ** 2 + torch.log(sigma)
-    nll = nll.mean()
+    time_err = (batch["time"] - out["time"])
+    nll_terms = 0.5 * (time_err / sigma) ** 2 + torch.log(sigma)
+    if time_changed_only:
+        changed_mask = batch["change_type"] != 0
+        if bool(changed_mask.any()):
+            time_loss = F.smooth_l1_loss(out["time"][changed_mask], batch["time"][changed_mask])
+            nll = nll_terms[changed_mask].mean()
+        else:
+            time_loss = out["time"].sum() * 0.0
+            nll = out["time_sigma"].sum() * 0.0
+    else:
+        time_loss = F.smooth_l1_loss(out["time"], batch["time"])
+        nll = nll_terms.mean()
     joint_correct = (
         (out["change_type"].argmax(dim=-1) == batch["change_type"])
         & (out["component"].argmax(dim=-1) == batch["component"])
@@ -183,7 +194,9 @@ def _accumulate_arrays(
 
 @torch.no_grad()
 def evaluate(model: StructuredFIMPredictor, loader: DataLoader,
-             *, uncertainty_threshold: float = DEFAULT_UNCERTAINTY_THRESHOLD) -> dict[str, float]:
+             *, uncertainty_threshold: float = DEFAULT_UNCERTAINTY_THRESHOLD,
+             time_weight: float = 1.0,
+             time_changed_only: bool = False) -> dict[str, float]:
     model.eval()
     total_loss = 0.0
     total_n = 0
@@ -197,7 +210,9 @@ def evaluate(model: StructuredFIMPredictor, loader: DataLoader,
     }
     for batch in loader:
         out = model(batch["history"], dt=batch["dt"], ui_state=batch["ui_state"])
-        terms = _loss_terms(out, batch)
+        terms = _loss_terms(
+            out, batch, time_weight=time_weight, time_changed_only=time_changed_only
+        )
         b = int(batch["history"].shape[0])
         total_loss += float(terms["total"]) * b
         total_n += b
@@ -252,8 +267,17 @@ def evaluate(model: StructuredFIMPredictor, loader: DataLoader,
         & (intent_pred == arr["intent_target"].reshape(-1))
     )
     flag = arr["unc_flag"].astype(bool)
+    time_changed_mask = arr["change_target"].reshape(-1) != 0
+    time_mae_changed = (
+        float(np.mean(np.abs(
+            arr["time_pred"].reshape(-1)[time_changed_mask]
+            - arr["time_target"].reshape(-1)[time_changed_mask]
+        )))
+        if np.any(time_changed_mask) else 0.0
+    )
     metrics.update({
         "val_loss": round(total_loss / max(1, total_n), 6),
+        "time_mae_changed": round(time_mae_changed, 6),
         "ece_change_type": round(expected_calibration_error(
             arr["conf_change"].reshape(-1), change_pred == arr["change_target"].reshape(-1)
         ), 6),
@@ -323,7 +347,9 @@ def _dep_versions() -> dict[str, str]:
 
 def _save_last(path: Path, model: StructuredFIMPredictor,
                optimizer: torch.optim.Optimizer, scheduler: Any,
-               *, next_epoch: int, best_val_loss: float, best_epoch: int, wait: int) -> None:
+               *, next_epoch: int, best_val_loss: float, best_epoch: int, wait: int,
+               best_score: float | None = None,
+               best_score_metric: str = "val_loss") -> None:
     payload = {
         "state_dict": model.state_dict(),
         "arch": model.arch,
@@ -337,6 +363,8 @@ def _save_last(path: Path, model: StructuredFIMPredictor,
         "best_val_loss": float(best_val_loss),
         "best_epoch": int(best_epoch),
         "wait": int(wait),
+        "best_score": float(best_val_loss if best_score is None else best_score),
+        "best_score_metric": str(best_score_metric),
     }
     tmp = path.with_suffix(path.suffix + ".tmp")
     torch.save(payload, tmp)
@@ -373,7 +401,15 @@ def run_training(
     uncertainty_threshold: float = DEFAULT_UNCERTAINTY_THRESHOLD,
     export_onnx_flag: bool = True,
     variant: str = "structured",
+    time_weight: float = 1.0,
+    time_changed_only: bool = False,
+    checkpoint_metric: str = "val_loss",
 ) -> dict[str, Any]:
+    if checkpoint_metric not in ("val_loss", "time_mae_changed"):
+        raise ValueError(
+            f"unsupported checkpoint_metric {checkpoint_metric!r}; "
+            "expected 'val_loss' or 'time_mae_changed'"
+        )
     run = Path(run_dir).resolve()
     best_path = run / "fim_predictor_v1_best.pt"
     last_path = run / "fim_predictor_v1_last.pt"
@@ -408,6 +444,8 @@ def run_training(
     )
     start_epoch = 0
     best_val_loss = float("inf")
+    best_score = float("inf")
+    best_score_metric = checkpoint_metric
     best_epoch = -1
     wait = 0
     if resume is not None:
@@ -416,9 +454,12 @@ def run_training(
         optimizer.load_state_dict(payload["optimizer"])
         scheduler.load_state_dict(payload["scheduler"])
         start_epoch = int(payload.get("next_epoch", 0))
-        best_val_loss = float(payload.get("best_val_loss", float("inf")))
-        best_epoch = int(payload.get("best_epoch", -1))
-        wait = int(payload.get("wait", 0))
+        saved_metric = str(payload.get("best_score_metric", "val_loss"))
+        if saved_metric == checkpoint_metric:
+            best_val_loss = float(payload.get("best_val_loss", float("inf")))
+            best_score = float(payload.get("best_score", best_val_loss))
+            best_epoch = int(payload.get("best_epoch", -1))
+            wait = int(payload.get("wait", 0))
 
     config = {
         "variant": variant,
@@ -431,6 +472,9 @@ def run_training(
         "threads": int(threads), "max_train_samples": max_train_samples,
         "max_val_samples": max_val_samples, "resume": str(resume) if resume else None,
         "uncertainty_threshold": float(uncertainty_threshold),
+        "time_weight": float(time_weight),
+        "time_changed_only": bool(time_changed_only),
+        "checkpoint_metric": checkpoint_metric,
     }
     notes = [
         "ALL training/validation samples in this run are declared by their labels.jsonl "
@@ -452,7 +496,9 @@ def run_training(
         for batch in train_loader:
             optimizer.zero_grad()
             out = model(batch["history"], dt=batch["dt"], ui_state=batch["ui_state"])
-            terms = _loss_terms(out, batch)
+            terms = _loss_terms(
+                out, batch, time_weight=time_weight, time_changed_only=time_changed_only
+            )
             terms["total"].backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
             optimizer.step()
@@ -460,12 +506,20 @@ def run_training(
             train_loss_sum += float(terms["total"].detach()) * b
             train_n += b
         lr_used = float(optimizer.param_groups[0]["lr"])
-        val_metrics = evaluate(model, val_loader, uncertainty_threshold=uncertainty_threshold)
+        val_metrics = evaluate(
+            model, val_loader, uncertainty_threshold=uncertainty_threshold,
+            time_weight=time_weight, time_changed_only=time_changed_only,
+        )
         scheduler.step()
         val_loss = float(val_metrics["val_loss"])
-        improved = val_loss < (best_val_loss - min_delta)
+        score = (
+            val_loss if checkpoint_metric == "val_loss"
+            else float(val_metrics["time_mae_changed"])
+        )
+        improved = score < (best_score - min_delta)
         if improved:
             best_val_loss = val_loss
+            best_score = score
             best_epoch = epoch
             wait = 0
             save_checkpoint(
@@ -476,6 +530,8 @@ def run_training(
                     "synthetic_only": all(k.startswith("source=synthetic|") for k in train_sources),
                     "epoch": epoch,
                     "val_loss": val_loss,
+                    "best_score": score,
+                    "best_score_metric": checkpoint_metric,
                     "val_metrics": val_metrics,
                     "config": config,
                 },
@@ -490,6 +546,9 @@ def run_training(
             "train_loss": round(train_loss_sum / max(1, train_n), 6),
             "val_loss": round(val_loss, 6),
             "is_best": bool(improved),
+            "score": round(score, 6),
+            "best_score": round(best_score, 6),
+            "score_metric": checkpoint_metric,
             "best_val_loss": round(best_val_loss, 6),
             "epoch_seconds": round(elapsed, 3),
             "val": {k: v for k, v in val_metrics.items() if k != "val_loss"},
@@ -501,11 +560,13 @@ def run_training(
             last_path, model, optimizer, scheduler,
             next_epoch=epoch + 1, best_val_loss=best_val_loss,
             best_epoch=best_epoch, wait=wait,
+            best_score=best_score, best_score_metric=checkpoint_metric,
         )
         print(
             f"[epoch {epoch}] train_loss={log_row['train_loss']:.4f} "
             f"val_loss={log_row['val_loss']:.4f} joint_acc={val_metrics['joint_acc']:.4f} "
-            f"time_mae={val_metrics['time_mae']:.4f} best={improved} "
+            f"time_mae={val_metrics['time_mae']:.4f} "
+            f"time_changed={val_metrics['time_mae_changed']:.4f} best={improved} "
             f"({elapsed:.1f}s)",
             flush=True,
         )
@@ -520,7 +581,10 @@ def run_training(
     best_model.eval()
     final_val = best_meta.get("val_metrics")
     if final_val is None:
-        final_val = evaluate(best_model, val_loader, uncertainty_threshold=uncertainty_threshold)
+        final_val = evaluate(
+            best_model, val_loader, uncertainty_threshold=uncertainty_threshold,
+            time_weight=time_weight, time_changed_only=time_changed_only,
+        )
     baseline = persistence_baseline(val_loader)
 
     sample_h, sample_dt, sample_ui = (
@@ -555,6 +619,8 @@ def run_training(
             "epochs_run": len(history),
             "best_epoch": int(best_epoch),
             "best_val_loss": round(float(best_val_loss), 6),
+            "best_score": round(float(best_score), 6),
+            "best_score_metric": checkpoint_metric,
             "early_stopped": bool(early_stopped),
             "dependencies": _dep_versions(),
             "device": "cpu",
@@ -603,6 +669,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--onnx-iters", type=int, default=100)
     p.add_argument("--latency-iters", type=int, default=100)
     p.add_argument("--no-onnx", action="store_true")
+    p.add_argument("--time-weight", type=float, default=1.0,
+                   help="weight of time-to-change loss terms (default 1.0)")
+    p.add_argument("--time-changed-only", action="store_true",
+                   help="apply time/sigma loss only to changed samples (change_type != 0)")
+    p.add_argument("--checkpoint-metric", choices=("val_loss", "time_mae_changed"),
+                   default="val_loss",
+                   help="metric used to pick the best checkpoint (default val_loss)")
     return p.parse_args(argv)
 
 
@@ -616,6 +689,8 @@ def main(argv: list[str] | None = None) -> int:
         max_train_samples=args.max_train_samples, max_val_samples=args.max_val_samples,
         resume=args.resume, onnx_iters=args.onnx_iters, latency_iters=args.latency_iters,
         export_onnx_flag=not args.no_onnx, variant=args.variant,
+        time_weight=args.time_weight, time_changed_only=args.time_changed_only,
+        checkpoint_metric=args.checkpoint_metric,
     )
     v = result["val"]
     b = result["baseline_persistence"]
