@@ -231,7 +231,7 @@ def _write_markdown(report: dict[str, Any], path: Path) -> None:
     lines = [
         "# FIM Predictor 1.1-250K OOD / 置信度校准报告（synthetic only）",
         "",
-        "- 模型：`models/fim-predictor-1.1/fim-predictor-1.1-250k.pt`",
+        f"- 模型：`{report['checkpoint']}`（`{report['model_name']}`）",
         f"- 校准文件：`{report['calibration_path']}`（SHA256 `{report['calibration_sha256']}`）",
         "- 数据：**全部来自 synthetic `predictor_temporal_v2_small`**；真实人工标注为 0；以下数字不是真实世界准确率。",
         "- 安全边界：`observe_only`、`predictor_may_execute=false`、`requires_policy_review=true`。",
@@ -299,8 +299,8 @@ def _write_markdown(report: dict[str, Any], path: Path) -> None:
         "## 5. 结论与限制",
         "",
         "- 已解决/缓解：构造的空白、随机噪声、静止重复、真实弱标注探针全部被 OOD 门控拦截（`ood_flag=true`、`uncertainty_flag=true`、置信度 <= 0.2）；",
-        "- 合成验证集上 ECE 下降，但 coverage 仍有限，且 `joint_acc` 本身仅 0.265；",
-        "- **仍未解决**：真实人工标注仍为 0、真实独立 Session 评测仍不足，不能宣称真实准确率；时间头仍略差于固定常数；空白/静止之外的未知真实分布仍可能漏检；",
+        f"- 合成验证集上 ECE 下降，但 coverage 仍有限，且校准后 `joint_acc` 本身仅 {cal['joint_acc']}；",
+        "- **仍未解决**：真实人工标注仍为 0、真实独立 Session 评测仍不足，不能宣称真实准确率；时间头表现须以独立 `fix_audit.py` 审计为准，本阶段不改模型权重；空白/静止之外的未知真实分布仍可能漏检；",
         "- 本阶段只完成 OOD/置信度校准，未进入下一阶段，未修改既有 checkpoint / manifest / SHA256SUMS / 数据划分。",
     ]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -314,6 +314,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--out", required=True, help="new calibration JSON path; must not exist")
     p.add_argument("--report-dir", required=True, help="new/empty report directory")
     p.add_argument("--real-dir", default=str(TRAINING_DIR / "data" / "predictor_real_phase3"))
+    p.add_argument("--model-name", default=DEFAULT_MODEL_NAME,
+                   help="calibration model identifier; default keeps the released 250K name")
+    p.add_argument("--stage-label", default="修复阶段3：250K OOD/置信度校准（synthetic only）")
     return p.parse_args(argv)
 
 
@@ -358,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
     conf_fit = fit_confidence_shrink(raw_conf, joint_ok)
     cal: dict[str, Any] = {
         "schema": CALIBRATION_SCHEMA,
-        "model": DEFAULT_MODEL_NAME,
+        "model": args.model_name,
         "model_file": checkpoint.name,
         "data": "synthetic predictor_temporal_v2_small only; NOT real-world accuracy",
         "method": "input-space 7-feature Mahalanobis OOD gate + confidence shrink",
@@ -421,7 +424,8 @@ def main(argv: list[str] | None = None) -> int:
             probe_out[name] = {"error": f"{type(exc).__name__}: {exc}"}
 
     report: dict[str, Any] = {
-        "stage": "修复阶段3：250K OOD/置信度校准（synthetic only）",
+        "stage": args.stage_label,
+        "model_name": args.model_name,
         "calibration_path": str(out_path),
         "calibration_sha256": cal_sha,
         "checkpoint": str(checkpoint),
@@ -442,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
         "limitations": [
             "校准仅使用 synthetic train/val 与构造探针，不是真实世界准确率",
             "真实人工标注为 0，真实独立 Session 测试不足",
-            "时间头仍略差于固定常数，本阶段未改模型权重",
+            "时间头表现须结合独立 fix_audit.py 的 time_head 字段判断，本阶段未改模型权重",
             "OOD 只覆盖 7 维帧统计可检测的分布外输入，未知真实分布可能漏检",
         ],
         "safety": cal["safety"],

@@ -98,3 +98,18 @@ def test_fit_ood_stats_shapes_and_precision_symmetry():
     assert mean.shape == (len(FEATURE_NAMES),)
     assert prec.shape == (len(FEATURE_NAMES), len(FEATURE_NAMES))
     assert np.allclose(prec, prec.T, atol=1e-6)
+
+def test_calibrate_cli_supports_candidate_model_name_and_stage_label():
+    """候选校准文件必须能写入独立模型名，避免冒充已发布的 250K。"""
+    default_args = calibrate_v1.parse_args([
+        "--data-dir", "d", "--checkpoint", "c", "--out", "o", "--report-dir", "r",
+    ])
+    assert default_args.model_name == "fim-predictor-1.1-250k"
+    assert default_args.stage_label == "修复阶段3：250K OOD/置信度校准（synthetic only）"
+    candidate_args = calibrate_v1.parse_args([
+        "--data-dir", "d", "--checkpoint", "c", "--out", "o", "--report-dir", "r",
+        "--model-name", "fim-predictor-1.1-250k-time-e50",
+        "--stage-label", "修复阶段7：250K 长训候选重新校准与发布前审计",
+    ])
+    assert candidate_args.model_name == "fim-predictor-1.1-250k-time-e50"
+    assert candidate_args.stage_label == "修复阶段7：250K 长训候选重新校准与发布前审计"
