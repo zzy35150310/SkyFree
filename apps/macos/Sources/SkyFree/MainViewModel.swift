@@ -61,6 +61,9 @@ final class MainViewModel: ObservableObject {
     @Published var apiStatus: String = ""
     @Published var apiConfigured: Bool = false
     @Published var apiTesting: Bool = false
+    @Published var chatProvider: String = "auto"
+    @Published var proxyTesting: Bool = false
+    @Published var proxyStatus: String = ""
     @Published var lastResult: String?
     @Published var liveTranscript: String = ""
     @Published var voiceActive: Bool = false
@@ -96,6 +99,8 @@ final class MainViewModel: ObservableObject {
         let existingKey = SkyFreeConfig.deepSeekAPIKey()
         apiConfigured = !existingKey.isEmpty
         apiStatus = existingKey.isEmpty ? L10n.t("未配置 API Key", "API key not configured") : L10n.t("已配置 API Key", "API key configured")
+        chatProvider = SkyFreeConfig.chatProvider()
+        updateModelLabel()
         append(.assistant, L10n.t("你好，我是 SkyFree。可以直接告诉我你想让电脑做什么，或者点击下方的建议开始。", "Hi, I am SkyFree. Tell me what you want done on your computer, or pick a suggestion below."))
         client.start()
         refreshPermissions()
@@ -459,6 +464,13 @@ final class MainViewModel: ObservableObject {
         if let key = Optional(SkyFreeConfig.deepSeekAPIKey()), !key.isEmpty {
             env["DEEPSEEK_API_KEY"] = key
         }
+        env["SKYFREE_CHAT_PROVIDER"] = chatProvider
+        if chatProvider == "local_proxy" {
+            let proxy = SkyFreeConfig.localProxySettings()
+            env["SKYFREE_PROXY_BASE_URL"] = proxy.baseURL
+            env["SKYFREE_PROXY_API_KEY"] = proxy.apiKey
+            env["SKYFREE_PROXY_MODEL"] = proxy.model
+        }
         proc.environment = env
         let pipe = Pipe()
         proc.standardOutput = pipe
@@ -749,7 +761,39 @@ final class MainViewModel: ObservableObject {
         }
     }
 
-    // MARK: - API key settings
+    // MARK: - API key / chat provider settings
+
+    func setChatProvider(_ provider: String) {
+        chatProvider = provider
+        updateModelLabel()
+        if SkyFreeConfig.saveChatProvider(provider) {
+            append(.notice, L10n.t("回答模型已切换，配置已保存到本地。", "Chat provider saved locally."))
+        }
+    }
+
+    private func updateModelLabel() {
+        switch chatProvider {
+        case "local_proxy":
+            modelLabel = L10n.t("一切皆可反代 · 本地 FIM", "Local proxy · FIM")
+        case "deepseek":
+            modelLabel = L10n.t("DeepSeek · 本地 FIM", "DeepSeek · FIM")
+        case "ollama":
+            modelLabel = L10n.t("Ollama · 本地 FIM", "Ollama · FIM")
+        default:
+            modelLabel = L10n.t("自动 · 本地 FIM", "Auto · FIM")
+        }
+    }
+
+    func testProxyConnection() {
+        proxyTesting = true
+        proxyStatus = L10n.t("正在测试反代连接…", "Testing local proxy…")
+        Task {
+            let result = await SkyFreeConfig.testLocalProxy()
+            proxyTesting = false
+            proxyStatus = result.message
+            append(result.ok ? .assistant : .notice, result.ok ? L10n.t("反代连接成功 ✅", "Local proxy connected ✅") : L10n.t("反代连接失败：", "Local proxy connection failed: ") + result.message)
+        }
+    }
 
     func saveAPIKey(_ key: String) {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)

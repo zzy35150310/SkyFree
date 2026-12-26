@@ -62,6 +62,13 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
         "model": "qwen3:8b",
         "thinking_model": "qwen3:8b",
     },
+    "local_proxy": {
+        # 一切皆可反代（everything-can-be-proxied）本地 OpenAI 兼容接口。
+        # 默认把豆包工作桌面应用转成 doubao-work 模型；API Key 由调用方注入。
+        "base_url": "http://127.0.0.1:9411/v1",
+        "model": "doubao-work",
+        "thinking_model": "doubao-work",
+    },
 }
 
 

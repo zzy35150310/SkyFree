@@ -1,5 +1,6 @@
 # SkyFree sidecar configuration (copy to config.yaml)
 # Switch backends by changing `active_provider`; keys can come from env vars.
+# Use `local_proxy` for 一切皆可反代 (Doubao Work on 127.0.0.1:9411).
 active_provider: deepseek
 
 providers:
@@ -71,6 +72,22 @@ providers:
     max_tokens: 1024
     timeout_s: 60
     max_retries: 1
+    input_cost_per_mtok: 0.0
+    output_cost_per_mtok: 0.0
+
+  local_proxy:
+    # 一切皆可反代：把桌面 AI 应用包装成本机 OpenAI 兼容接口
+    # 启动：cd ~/Desktop/一切皆可反代 && ./start.sh
+    base_url: http://127.0.0.1:9411/v1
+    api_key_env: SKYFREE_PROXY_API_KEY
+    worker_model: doubao-work
+    verifier_model: doubao-work
+    worker_thinking: false
+    verifier_thinking: true
+    temperature: 0.0
+    max_tokens: 1024
+    timeout_s: 180
+    max_retries: 0
     input_cost_per_mtok: 0.0
     output_cost_per_mtok: 0.0
 

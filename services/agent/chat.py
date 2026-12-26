@@ -1,7 +1,13 @@
 """SkyFree chat assistant: general Q&A without touching the desktop.
 
-Uses DeepSeek (via credentials loader) with a small local conversation history,
-falling back to local Ollama and finally to a canned reply when offline.
+Provider order:
+- ``local_proxy`` (一切皆可反代, default Doubao Work on 127.0.0.1:9411)
+- ``deepseek`` (via credentials loader)
+- ``ollama`` (local fallback)
+- canned reply when all providers are unavailable.
+
+Set ``SKYFREE_CHAT_PROVIDER`` (or SkyFree config.json ``chat_provider``) to
+``auto`` / ``deepseek`` / ``local_proxy`` / ``ollama`` to pin one provider.
 """
 from __future__ import annotations
 
@@ -74,39 +80,115 @@ def _canned(message: str) -> str:
     return "你好，我是 SkyFree。可以问我问题，也可以直接让我操作电脑（比如“打开计算器”“帮我剪视频”）。"
 
 
-async def chat(message: str, *, session: str = "default", use_history: bool = True) -> dict[str, Any]:
+_PROVIDER_ALIASES = {
+    "proxy": "local_proxy",
+    "reverse_proxy": "local_proxy",
+    "everything_proxy": "local_proxy",
+    "ecbp": "local_proxy",
+    "反代": "local_proxy",
+    "一切皆可反代": "local_proxy",
+}
+_VALID_PROVIDERS = ("auto", "deepseek", "local_proxy", "ollama")
+
+
+def selected_provider(provider: str | None = None) -> str:
+    raw = (provider or "").strip().lower()
+    if not raw:
+        raw = os.environ.get("SKYFREE_CHAT_PROVIDER", "").strip().lower()
+    if not raw:
+        try:
+            from services.agent.credentials import load_config
+            value = load_config().get("chat_provider")
+            raw = value.strip().lower() if isinstance(value, str) else ""
+        except Exception:
+            raw = ""
+    raw = _PROVIDER_ALIASES.get(raw, raw) or "auto"
+    return raw if raw in _VALID_PROVIDERS else "auto"
+
+
+def _provider_order(provider: str) -> list[str]:
+    if provider == "auto":
+        return ["deepseek", "local_proxy", "ollama"]
+    return [provider]
+
+
+async def _ask_provider(provider: str, messages: list[dict[str, str]]) -> str:
+    if provider == "deepseek":
+        try:
+            from services.agent.credentials import load_deepseek_api_key
+            key = load_deepseek_api_key()
+        except Exception:
+            key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        if not key:
+            raise LLMError("DEEPSEEK_API_KEY 未设置")
+        cfg = LLMConfig.preset("deepseek", api_key=key, model="deepseek-flash", thinking=False, max_tokens=800)
+
+    elif provider == "local_proxy":
+        from services.agent.credentials import load_local_proxy_settings
+        settings = load_local_proxy_settings()
+        if not settings.get("api_key"):
+            raise LLMError("反代 API Key 未配置（检查 一切皆可反代/config.json 或 SKYFREE_PROXY_API_KEY）")
+        timeout = float(os.environ.get("SKYFREE_PROXY_TIMEOUT", "180") or "180")
+        cfg = LLMConfig.preset(
+            "local_proxy",
+            base_url=settings["base_url"],
+            api_key=settings["api_key"],
+            model=settings.get("model") or "doubao-work",
+            thinking=None,
+            max_tokens=800,
+            timeout_s=timeout,
+            max_retries=0,
+        )
+
+    elif provider == "ollama":
+        cfg = LLMConfig.preset(
+            "ollama",
+            api_key="ollama",
+            model=os.environ.get("SKYFREE_OLLAMA_MODEL", "qwen3:0.6b"),
+            thinking=False,
+            max_tokens=600,
+            timeout_s=30.0,
+        )
+
+    else:
+        raise LLMError(f"未知 provider: {provider}")
+
+    resp = await LLMClient(cfg).complete(messages)
+    text = (resp.content or "").strip()
+    if not text:
+        raise LLMError("模型返回空内容")
+    return text
+
+
+async def chat(
+    message: str,
+    *,
+    session: str = "default",
+    use_history: bool = True,
+    provider: str | None = None,
+) -> dict[str, Any]:
     history = _load_history(session) if use_history else []
     messages = [{"role": "system", "content": SYSTEM_PROMPT}, *history, {"role": "user", "content": message}]
 
-    try:
-        from services.agent.credentials import load_deepseek_api_key
-        key = load_deepseek_api_key()
-    except Exception:
-        key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-
+    chosen = selected_provider(provider)
+    order = _provider_order(chosen)
     errors: list[str] = []
     reply: str | None = None
     model_used = "canned"
 
-    if key:
+    for name in order:
         try:
-            cfg = LLMConfig.preset("deepseek", api_key=key, model="deepseek-flash", thinking=False, max_tokens=800)
-            client = LLMClient(cfg)
-            resp = await client.complete(messages)
-            reply = (resp.content or "").strip()
-            model_used = "deepseek"
+            reply = await _ask_provider(name, messages)
+            model_used = name
+            break
         except Exception as exc:  # noqa: BLE001
-            errors.append(f"deepseek: {type(exc).__name__}: {exc}")
-
-    if not reply:
-        try:
-            cfg = LLMConfig.preset("ollama", api_key="ollama", model=os.environ.get("SKYFREE_OLLAMA_MODEL", "qwen3:0.6b"), thinking=False, max_tokens=600, timeout_s=30.0)
-            client = LLMClient(cfg)
-            resp = await client.complete(messages)
-            reply = (resp.content or "").strip()
-            model_used = "ollama"
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"ollama: {type(exc).__name__}: {exc}")
+            # In auto mode a missing DeepSeek key / missing proxy key is expected;
+            # only record real attempt failures or errors for an explicit provider.
+            if chosen == "auto" and isinstance(exc, LLMError) and (
+                "未设置" in str(exc) or "未配置" in str(exc)
+            ):
+                continue
+            errors.append(f"{name}: {type(exc).__name__}: {exc}")
 
     if not reply:
         reply = _canned(message)
@@ -116,13 +198,14 @@ async def chat(message: str, *, session: str = "default", use_history: bool = Tr
         history.extend([{"role": "user", "content": message}, {"role": "assistant", "content": reply}])
         _save_history(session, history)
 
-    return {"ok": True, "reply": reply, "model": model_used, "errors": errors}
+    return {"ok": True, "reply": reply, "model": model_used, "provider": chosen, "errors": errors}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m services.agent.chat")
     parser.add_argument("--message", required=True)
     parser.add_argument("--session", default="default")
+    parser.add_argument("--provider", default=None, choices=["auto", "deepseek", "local_proxy", "ollama"])
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--no-history", action="store_true")
     parser.add_argument("--clear", action="store_true")
@@ -131,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
         clear_history(args.session)
         print("history cleared")
         return 0
-    result = asyncio.run(chat(args.message, session=args.session, use_history=not args.no_history))
+    result = asyncio.run(chat(args.message, session=args.session, use_history=not args.no_history, provider=args.provider))
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
     else:

@@ -643,11 +643,34 @@ private struct APISettingsPopover: View {
     @State private var key: String = ""
     @State private var revealed = false
 
+    private var providerBinding: Binding<String> {
+        Binding(get: { vm.chatProvider }, set: { vm.setChatProvider($0) })
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            Text(L10n.t("模型与 API 设置", "Model & API Settings"))
+                .font(.headline)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L10n.t("回答模型", "Chat provider"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("", selection: providerBinding) {
+                    Text(L10n.t("自动（DeepSeek → 反代 → Ollama）", "Auto (DeepSeek → proxy → Ollama)")).tag("auto")
+                    Text(L10n.t("一切皆可反代（本机 9411）", "Local proxy (9411)")).tag("local_proxy")
+                    Text("DeepSeek").tag("deepseek")
+                    Text(L10n.t("本地 Ollama", "Local Ollama")).tag("ollama")
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+            }
+
+            Divider()
+
             HStack {
-                Text(L10n.t("DeepSeek API 设置", "DeepSeek API Settings"))
-                    .font(.headline)
+                Text(L10n.t("DeepSeek API Key", "DeepSeek API Key"))
+                    .font(.subheadline)
                 Spacer()
                 Circle()
                     .fill(vm.apiConfigured ? Color.green : Color.orange)
@@ -699,9 +722,30 @@ private struct APISettingsPopover: View {
                     .font(.caption)
                     .foregroundStyle(vm.apiConfigured ? .green : .orange)
             }
+
+            Divider()
+
+            HStack {
+                Text(L10n.t("一切皆可反代", "Local proxy"))
+                    .font(.subheadline)
+                Spacer()
+                Button(L10n.t("测试反代", "Test proxy")) {
+                    vm.testProxyConnection()
+                }
+                .disabled(vm.proxyTesting)
+                if vm.proxyTesting { ProgressView().controlSize(.small) }
+            }
+            Text(L10n.t("默认读取 ~/Desktop/一切皆可反代/config.json 的地址与 Key，模型为 doubao-work。", "Reads address and key from ~/Desktop/一切皆可反代/config.json; model is doubao-work."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if !vm.proxyStatus.isEmpty {
+                Text(vm.proxyStatus)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(16)
-        .frame(width: 420)
+        .frame(width: 440)
         .onAppear {
             if key.isEmpty { key = SkyFreeConfig.deepSeekAPIKey() }
         }

@@ -26,6 +26,19 @@ uv run python scripts/permissions_check.py # macOS 权限自检
 uv run python scripts/agent_pipeline_smoke.py  # 连续视频小模型 + 子智能体 + Ollama 回退冒烟（不执行动作）
 ```
 
+## 接入「一切皆可反代」（本地 OpenAI 兼容接口）
+
+SkyFree 主窗口「模型与 API 设置」里新增回答模型选择：`自动` / `一切皆可反代（本机 9411）` / `DeepSeek` / `本地 Ollama`。
+默认 `auto` 顺序为 DeepSeek → 反代 → Ollama → 兜底回复。
+
+1. 启动反代：`cd ~/Desktop/一切皆可反代 && ./start.sh`，确认 `curl -sS http://127.0.0.1:9411/health` 返回 `ok:true`。
+2. 确认目标桌面应用带调试端口运行，例如豆包工作 `--remote-debugging-port=9333`（`./restart-app.sh doubao-work`，会重启应用）。
+3. SkyFree 设置里选择「一切皆可反代（本机 9411）」并点「测试反代」。
+4. 命令行测试：`SKYFREE_CHAT_PROVIDER=local_proxy .venv/bin/python -m services.agent.chat --message "你好" --no-history --json`
+
+地址、Key、模型默认读取 `~/Desktop/一切皆可反代/config.json`（`host`/`port`/`api_key`，模型默认 `doubao-work`），可用
+`SKYFREE_PROXY_BASE_URL`、`SKYFREE_PROXY_API_KEY`、`SKYFREE_PROXY_MODEL` 覆盖。反代通过 DOM 转发最后一条 user 消息，回答通常 30–90 秒，适合聊天；桌面规划器目前仍以 DeepSeek 为主。
+
 ## 当前状态
 - FIM v2：610K 参数（残差+SE+显式运动差分），合成+真实截图背景混合训练；纯合成 val joint 1.000、全真实背景困难集 joint 0.998（旧版 0.798）；ONNX CPU 1.57ms/帧；运行时默认**按需推理**（不常驻、无后台线程，只在观察时有变化才裁一小片 128×128 跑一次，见 `docs/fim.md`）
 - 原生 daemon：`cd native && swift build`（ScreenCaptureKit / AX / CGEvent / 热键）

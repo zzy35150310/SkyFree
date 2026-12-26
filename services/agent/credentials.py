@@ -20,6 +20,17 @@ CONFIG_DIRS = (
     Path.home() / ".config" / "skyfree",
 )
 REPO_ROOT = Path(__file__).resolve().parents[2]
+LOCAL_PROXY_CONFIG = Path.home() / "Desktop" / "一切皆可反代" / "config.json"
+
+
+def _read_json_object(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def config_paths() -> list[Path]:
@@ -60,6 +71,69 @@ def load_deepseek_api_key() -> str:
             if name.strip() == "DEEPSEEK_API_KEY":
                 return value.strip().strip('"').strip("'")
     return ""
+
+
+def _normalize_v1_base_url(base_url: str) -> str:
+    text = (base_url or "").strip().rstrip("/")
+    if not text:
+        return "http://127.0.0.1:9411/v1"
+    if not text.endswith("/v1"):
+        text += "/v1"
+    return text
+
+
+def load_local_proxy_settings() -> dict[str, str]:
+    """Load the local OpenAI-compatible endpoint from 一切皆可反代.
+
+    Priority: environment variables, SkyFree config.json, then the
+    reverse-proxy's own config.json (``~/Desktop/一切皆可反代/config.json``).
+    """
+    disabled = os.environ.get("SKYFREE_DISABLE_CONFIG", "").strip().lower() in ("1", "true", "yes")
+    sky_cfg = {} if disabled else load_config()
+
+    proxy_cfg: dict[str, Any] = {}
+    candidates: list[Path] = []
+    explicit = os.environ.get("SKYFREE_PROXY_CONFIG", "").strip()
+    if explicit:
+        candidates.append(Path(explicit).expanduser())
+    elif not disabled:
+        candidates.append(LOCAL_PROXY_CONFIG)
+    for candidate in candidates:
+        data = _read_json_object(candidate)
+        if data:
+            proxy_cfg = data
+            break
+
+    def _str(value: Any) -> str:
+        return value.strip() if isinstance(value, str) else ""
+
+    host = "127.0.0.1"
+    port: Any = 9411
+    if proxy_cfg:
+        raw_host = _str(proxy_cfg.get("host")) or host
+        host = "127.0.0.1" if raw_host in ("0.0.0.0", "::") else raw_host
+        port = proxy_cfg.get("port") or port
+
+    base_url = (
+        _str(os.environ.get("SKYFREE_PROXY_BASE_URL"))
+        or _str(sky_cfg.get("proxy_base_url"))
+        or f"http://{host}:{port}/v1"
+    )
+    api_key = (
+        _str(os.environ.get("SKYFREE_PROXY_API_KEY"))
+        or _str(sky_cfg.get("proxy_api_key"))
+        or _str(proxy_cfg.get("api_key"))
+    )
+    model = (
+        _str(os.environ.get("SKYFREE_PROXY_MODEL"))
+        or _str(sky_cfg.get("proxy_model"))
+        or "doubao-work"
+    )
+    return {
+        "base_url": _normalize_v1_base_url(base_url),
+        "api_key": api_key,
+        "model": model,
+    }
 
 
 def save_deepseek_api_key(api_key: str) -> Path:
