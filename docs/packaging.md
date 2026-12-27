@@ -114,3 +114,18 @@ bash scripts/notarize.sh dist/ThunderAgent-0.1.0.dmg
 - [ ] 验证 DMG 挂载后拖入 Applications 可正常启动，且 Gatekeeper 无拦截。
 - [ ] 记录发布版本、签名证书指纹、公证 submission ID 与校验和（`shasum -a 256`）。
 - [ ] 不提交任何证书、`.p12`、App 专用密码或 `.env` 文件。
+
+## 8. GitHub Releases 发布规范（所有版本都放 GitHub）
+
+- **仓库**：https://github.com/zzy35150310/SkyFree ，所有历史版本都放在 Releases 页面，**旧版本永久保留、不删除**。
+- **本地不留旧版**：安装包只上传 GitHub，本机 `dist/` 只保留最新一版，发新版时自动清理旧安装包和打包中间 `.app` 目录，不占电脑空间。
+- **发版命令**（先按版本号打包，再一键发布）：
+
+```bash
+VERSION=0.2.0 bash scripts/build_dmg.sh                  # 打包 macOS（Android 同理，产物放 dist/）
+bash scripts/release_github.sh 0.2.0 "这次更新了什么"      # 提交代码、推送、打标签、建 Release、上传安装包、清理本地旧版
+```
+
+- **已有版本**：`v0.1.0`（2026-12-19 初版 ThunderAgent）、`v0.1.1`（2026-12-26 SkyFree 新版，含安卓调试包）。
+- 每个 Release 都附 `SHA256SUMS-<版本>.txt` 校验和文件。
+- 本地 `dist/` 在 `.gitignore` 里，安装包只走 Releases，不提交进代码仓库。
