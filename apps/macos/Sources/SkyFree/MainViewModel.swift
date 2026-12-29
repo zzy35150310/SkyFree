@@ -446,6 +446,10 @@ final class MainViewModel: ObservableObject {
     // MARK: - Python sidecar (arbitrary tasks via DeepSeek)
 
     private func runChatTask(_ text: String) {
+        guard status != .executing else {
+            append(.notice, L10n.t("已有任务在执行中，请先停止。", "A task is already running; stop it first."))
+            return
+        }
         guard let root = repoRoot() else {
             append(.assistant, Self.chatReply(for: text))
             return
@@ -455,6 +459,7 @@ final class MainViewModel: ObservableObject {
             append(.assistant, Self.chatReply(for: text))
             return
         }
+        status = .executing
         append(.progress, L10n.t("思考中…", "Thinking…"))
         let proc = Process()
         proc.executableURL = venvPython
@@ -475,26 +480,40 @@ final class MainViewModel: ObservableObject {
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = pipe
+        do {
+            try proc.run()
+            sidecar = proc
+        } catch {
+            status = .paused
+            append(.error, L10n.t("无法启动聊天侧车：", "Failed to start chat sidecar: ") + error.localizedDescription)
+            return
+        }
+
         Task { [weak self] in
-            do {
-                try proc.run()
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                proc.waitUntilExit()
-                let output = String(data: data, encoding: .utf8) ?? ""
-                var reply: String?
-                if let range = output.range(of: "{\"ok\"", options: .backwards),
-                   let jsonStart = output.range(of: "{", options: .backwards, range: range.lowerBound..<output.endIndex),
-                   let jsonData = String(output[jsonStart.lowerBound...]).data(using: .utf8),
-                   let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
-                   let textReply = obj["reply"] as? String, !textReply.isEmpty {
-                    reply = textReply
-                }
-                await MainActor.run {
-                    self?.append(.assistant, reply ?? Self.chatReply(for: text))
-                }
-            } catch {
-                await MainActor.run {
-                    self?.append(.assistant, Self.chatReply(for: text))
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            let output = String(data: data, encoding: .utf8) ?? ""
+            var reply: String?
+            for line in output.split(whereSeparator: { $0.isNewline }).reversed() {
+                guard let jsonData = String(line).data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+                      let textReply = obj["reply"] as? String, !textReply.isEmpty else { continue }
+                reply = textReply
+                break
+            }
+            await MainActor.run {
+                guard let self, self.sidecar === proc else { return }
+                self.sidecar = nil
+                guard self.status == .executing else { return }
+                if proc.terminationStatus == 0 {
+                    self.status = .observing
+                    self.append(.assistant, reply ?? Self.chatReply(for: text))
+                } else {
+                    self.status = .paused
+                    self.append(.error, L10n.t(
+                        "聊天请求没有完成，请检查模型连接后重试。",
+                        "The chat request did not complete; check the model connection and try again."
+                    ))
                 }
             }
         }
