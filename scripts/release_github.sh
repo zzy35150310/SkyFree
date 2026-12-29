@@ -13,7 +13,7 @@
 #   bash scripts/release_github.sh 0.2.0 "接入新界面"
 set -euo pipefail
 
-REPO="zzy35150310/SkyFree"
+REPO="zzy35150310/SkyFree-open-skydive"
 VERSION="${1:-}"
 NOTES="${2:-}"
 if [[ -z "$VERSION" ]]; then

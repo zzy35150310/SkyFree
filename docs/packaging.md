@@ -117,7 +117,7 @@ bash scripts/notarize.sh dist/ThunderAgent-0.1.0.dmg
 
 ## 8. GitHub Releases 发布规范（所有版本都放 GitHub）
 
-- **仓库**：https://github.com/zzy35150310/SkyFree ，所有历史版本都放在 Releases 页面，**旧版本永久保留、不删除**。
+- **仓库**：https://github.com/zzy35150310/SkyFree-open-skydive ，所有历史版本都放在 Releases 页面，**旧版本永久保留、不删除**。
 - **本地不留旧版**：安装包只上传 GitHub，本机 `dist/` 只保留最新一版，发新版时自动清理旧安装包和打包中间 `.app` 目录，不占电脑空间。
 - **发版命令**（先按版本号打包，再一键发布）：
 
